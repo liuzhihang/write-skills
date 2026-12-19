@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/schemas/scene-spec-v1.json",
+  "title": "scene-spec/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "format",
+    "producer",
+    "styleTokenVersion",
+    "canvas",
+    "assetsLock",
+    "cards"
+  ],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "format": {"const": "scene-spec/v1"},
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["skill", "version"],
+      "properties": {
+        "skill": {"enum": ["write"]},
+        "version": {"type": "string", "minLength": 1}
+      }
+    },
+    "styleTokenVersion": {"const": 1},
+    "canvas": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height"],
+      "properties": {
+        "width": {"const": 1080},
+        "height": {"const": 1440}
+      }
+    },
+    "assetsLock": {"$ref": "#/$defs/fileRef"},
+    "cards": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/card"}
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "fileRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "sha256"],
+      "properties": {
+        "file": {"type": "string", "minLength": 1},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "bbox": {
+      "type": "array",
+      "prefixItems": [
+        {"type": "number", "minimum": 0},
+        {"type": "number", "minimum": 0},
+        {"type": "number", "exclusiveMinimum": 0},
+        {"type": "number", "exclusiveMinimum": 0}
+      ],
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "point": {
+      "type": "array",
+      "prefixItems": [
+        {"type": "number", "minimum": 0},
+        {"type": "number", "minimum": 0}
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "element": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "role", "kind", "bbox"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+        "role": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["text", "vector", "raster", "group", "code"]},
+        "bbox": {"$ref": "#/$defs/bbox"},
+        "anchor": {"$ref": "#/$defs/point"},
+        "text": {"type": "string", "minLength": 1},
+        "asset": {"$ref": "#/$defs/fileRef"},
+        "group": {"type": "string", "minLength": 1},
+        "sourceRef": {"type": "string", "minLength": 1}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "raster"}}},
+          "then": {"required": ["asset"]}
+        },
+        {
+          "if": {"properties": {"kind": {"enum": ["text", "code"]}}},
+          "then": {"required": ["text"]}
+        }
+      ]
+    },
+    "connector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "from", "to", "path", "arrowhead"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+        "from": {"type": "string", "minLength": 1},
+        "to": {"type": "string", "minLength": 1},
+        "path": {
+          "type": "array",
+          "minItems": 2,
+          "items": {"$ref": "#/$defs/point"}
+        },
+        "arrowhead": {"type": "boolean"}
+      }
+    },
+    "card": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "file",
+        "fileSha256",
+        "purpose",
+        "elements",
+        "connectors",
+        "zOrder"
+      ],
+      "properties": {
+        "id": {"type": "string", "pattern": "^P[0-9]{2}$"},
+        "file": {"type": "string", "minLength": 1},
+        "fileSha256": {"$ref": "#/$defs/sha256"},
+        "purpose": {"type": "string", "minLength": 1},
+        "elements": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/element"}
+        },
+        "connectors": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/connector"}
+        },
+        "zOrder": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

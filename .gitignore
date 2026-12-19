@@ -1,0 +1,12 @@
+.DS_Store
+/dist/
+__pycache__/
+*.pyc
+*.log
+*.env
+.env*
+*.local.json
+**/.write/
+/.tmp/
+/coverage/
+node_modules/

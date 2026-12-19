@@ -1,0 +1,12 @@
+{
+  "format": "inline",
+  "kicker": "恢复测试",
+  "title": [
+    "留一份原件",
+    "再试着恢复"
+  ],
+  "lines": [
+    "选一个新的空文件夹"
+  ],
+  "motif": "folder"
+}

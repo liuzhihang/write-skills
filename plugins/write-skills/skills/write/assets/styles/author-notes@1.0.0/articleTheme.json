@@ -1,0 +1,9 @@
+{
+  "id": "author-notes",
+  "ink": "#263242",
+  "accent": "#245C89",
+  "muted": "#546477",
+  "surface": "#F0F6FC",
+  "fontSize": 16,
+  "lineHeight": 1.85
+}

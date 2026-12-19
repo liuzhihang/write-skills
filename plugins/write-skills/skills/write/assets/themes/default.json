@@ -1,0 +1,9 @@
+{
+  "id": "default",
+  "ink": "#252a33",
+  "accent": "#216654",
+  "muted": "#656d76",
+  "surface": "#f2f7f5",
+  "fontSize": 16,
+  "lineHeight": 1.8
+}

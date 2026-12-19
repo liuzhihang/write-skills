@@ -1,0 +1,25 @@
+{
+  "name": "author-notes",
+  "version": "1.0.0",
+  "license": "MIT",
+  "components": {
+    "writing": {
+      "file": "writing.md",
+      "sha256": "08ee44794af5fa0782b3143ebe4aa8c7aa2437b456564c682d155f12f0ee83ae"
+    },
+    "visual": {
+      "file": "visual.md",
+      "sha256": "b82db83771d7c53b2f666bf472120a7ea8d2716ff3b6439781d270f4f409ded1"
+    },
+    "articleTheme": {
+      "file": "articleTheme.json",
+      "sha256": "187587a68a655ab0aac808fa88dc6afd37ee1b6f6f839e7ed9c1d2d7912c689a"
+    }
+  },
+  "examples": [
+    {
+      "file": "example-1.md",
+      "sha256": "9b6b9943041cfcbfcb6b74eaa0324024463e0994b42caf6746cfdb47a563134a"
+    }
+  ]
+}

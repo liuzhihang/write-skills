@@ -16,9 +16,9 @@ function setup(t) {
   const root = path.join(dir, '技术 写作'), home = path.join(dir, 'home');
   fs.mkdirSync(root);
   fs.mkdirSync(home);
-  function run(args, { ok = true, install = skill, workspace = root } = {}) {
+  function run(args, { ok = true, install = skill, workspace = root, userHome = home } = {}) {
     const r = spawnSync(process.execPath, [path.join(install, 'scripts/preferences.mjs'),
-      ...args, '--project-root', workspace], { cwd: dir, env: { HOME: home }, encoding: 'utf8' });
+      ...args, '--project-root', workspace], { cwd: dir, env: { HOME: userHome }, encoding: 'utf8' });
     if (!ok) { assert.notEqual(r.status, 0); return r.stderr; }
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
@@ -53,6 +53,35 @@ test('同一篇稿件从不同目录定位，无稿件沿用唯一工作区，�
   assert.throws(() => projectPath(dir, '../escape'));
 });
 
+test('用户 HOME 可用绝对目录别名，偏好目录和文件仍拒绝链接', t => {
+  const { dir, home, run } = setup(t);
+  const alias = path.join(dir, 'home-alias');
+  fs.symlinkSync(home, alias);
+  const save = ['profile', '--scope', 'user', '--save', '--revision', 'new', '--rule', '只用短句'];
+  const saved = run(save, { userHome: alias });
+  const profile = path.join(home, '.config/write-skills/profile.md');
+  assert.equal(saved.file, profile);
+  assert.equal(run(['inspect'], { userHome: alias }).profiles.user.revision, saved.revision);
+  assert.match(run(save, { userHome: 'home-alias', ok: false }), /绝对/);
+  const external = path.join(dir, 'outside.md');
+  fs.renameSync(profile, external);
+  for (const link of [fs.symlinkSync, fs.linkSync]) {
+    link(external, profile);
+    assert.match(run(save, { userHome: alias, ok: false }), /链接/);
+    const { warnings } = run(['inspect'], { userHome: alias });
+    assert.match(warnings[0], /^~\/\.config\/write-skills\/profile\.md .*链接/);
+    assert.ok(!warnings[0].includes(home));
+    fs.unlinkSync(profile);
+  }
+  const config = path.join(home, '.config');
+  const elsewhere = path.join(dir, 'config');
+  fs.renameSync(config, elsewhere);
+  fs.symlinkSync(elsewhere, config);
+  assert.match(run(save, { userHome: alias, ok: false }), /链接/);
+  assert.equal(fs.existsSync(path.join(elsewhere, 'write-skills/profile.md')), false);
+  assert.equal(fs.readFileSync(external, 'utf8'), '- 只用短句\n');
+});
+
 test('首次只记偏好，撤销、并发冲突、注释和全局隔离', t => {
   const { root, run, write } = setup(t);
   assert.equal(run(['inspect']).profiles.project.revision, 'new');
@@ -75,6 +104,29 @@ test('首次只记偏好，撤销、并发冲突、注释和全局隔离', t => 
   run(['style','--component','pack','--clear','--save'], { ok: false });
   assert.deepEqual(fs.readFileSync(p), prior);
   assert.equal(run(['inspect']).warnings.length, 3);
+});
+
+test('保存单行偏好时拒绝注释标记，后续仍可正常保存', t => {
+  const { root, run } = setup(t);
+  const save = rule => ['profile','--save','--revision','new','--rule',rule];
+  for (const rule of ['保留 <!-- 批注', '批注 --> 保留']) {
+    assert.match(run(save(rule),{ok:false}), /注释/);
+    assert.deepEqual(fs.readdirSync(root), []);
+  }
+  assert.ok(run(save('保留封面')).changed);
+});
+
+test('通用偏好连续追加，保留列表和首个标题之间的空行', t => {
+  const { run, write } = setup(t);
+  for (const gap of ['', '\r\n']) {
+    const tail = '## 口播\r\n<!-- 保留 -->\r\n- 短句\r\n';
+    const text = '\ufeff- 原图\r\n' + gap + tail;
+    const file = write('profile.md', text);
+    const add = (rev,rule) => run(['profile','--save','--revision',rev,'--rule',rule]);
+    const first = add(sha256(text), '中文标题');
+    add(first.revision, '保留封面');
+    assert.equal(fs.readFileSync(file,'utf8'), '\ufeff- 原图\r\n- 中文标题\r\n- 保留封面\r\n\r\n' + tail);
+  }
 });
 
 test('同名作用域、单换写法、切整包、手改后阻止静默替换', t => {
@@ -177,9 +229,12 @@ test('只读工作区不能用来保存，规则匹配限定在当前通用段�
   write('profile.md',extra);
   run([...args,rev()],{ok:false});
   assert.equal(fs.readFileSync(file,'utf8'),extra);
-  write('profile.md','  ## 贴图\n- 保留三页\n');
-  run(['profile','--revision',rev(),'--rule','不使用问句','--save']);
-  assert.equal(fs.readFileSync(file,'utf8'),'- 不使用问句\n\n  ## 贴图\n- 保留三页\n');
+  for (const structured of ['  ## 贴图\n- 保留三页\n', '\ufeff\r\n# 我的偏好\r\n\r\n## 通用\r\n- 不使用问句\r\n']) {
+    write('profile.md', structured);
+    const err = run(['profile','--revision',rev(),'--rule','不使用问句','--save'],{ok:false});
+    assert.match(err, /原位编辑/);
+    assert.equal(fs.readFileSync(file,'utf8'), structured);
+  }
 });
 
 test('整包切换核对预览时的版本，不重排等价配置，不接受损坏主题', t => {

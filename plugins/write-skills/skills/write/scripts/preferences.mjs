@@ -30,12 +30,12 @@ function run() {
     try {
       const { file, revision } = readSetting(place(root, name), 'profile.md');
       result.profiles[name] = { file, revision: revision ?? 'new' };
-    } catch { result.warnings.push(name + ' 的偏好不可读。'); }
+    } catch (e) { result.warnings.push(e.code ? name + ' 的偏好不可读。' : e.message); }
   }
   for (const key of components) {
     if (opt.component && opt.component !== key) continue;
     try { result.styles[key] = resolveStyle(root, key); }
-    catch (e) { result.warnings.push(key + ' ' + e.message); }
+    catch (e) { result.warnings.push(key + ' ' + (e.code ? '风格不可读，请检查路径及权限。' : e.message)); }
   }
   if (opt.component && !components.includes(opt.component)) throw new Error('未知风格项。');
   return result;

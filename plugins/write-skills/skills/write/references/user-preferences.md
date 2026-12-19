@@ -27,4 +27,4 @@ node "$S/scripts/preferences.mjs" inspect --project-root "$P" --component writin
 node "$S/scripts/preferences.mjs" profile --project-root "$P" --revision "$REV" --rule "标题不用问句" --save
 ```
 
-`REV` 取同一层 `profiles.project.revision` 或 `profiles.user.revision`，文件不存在时值为 `new`。默认 `--scope project`，全局改用 `--scope user`。辅助命令只处理首个 Markdown 标题之前、无注释的通用列表项，替换与撤销须唯一匹配。`--previous` 指定旧句，另给 `--rule` 表示替换，只给旧句表示撤销。多行、场景例外或带注释的内容在原段落编辑，保留 Markdown 结构。未指定项目不擅自新建目录。
+`REV` 取同一层 `profiles.project.revision` 或 `profiles.user.revision`，文件不存在时值为 `new`。默认 `--scope project`，全局改用 `--scope user`。辅助命令适用于新文件和首个 Markdown 标题之前已有的无注释通用列表。`--previous` 唯一匹配旧句，另给 `--rule` 表示替换，只给旧句表示撤销。若档案以标题开头或涉及多行、注释、场景例外，按作用范围在对应段落原位编辑，复核改动，不在标题前另加列表。未指定项目不擅自新建目录。

@@ -98,8 +98,10 @@ class Installed(unittest.TestCase):
                 prompts = [line for line in install_prompt.splitlines() if line.startswith('> ')]
                 self.assertEqual(len(prompts), 1)
                 self.assertIn('docs/install.md', prompts[0])
-                self.assertIn('skill.zip', install_prompt)
-                self.assertIn('SHA256SUMS', install_prompt)
+                self.assertIn('SHA256SUMS', prompts[0])
+                self.assertIn('已有安装', prompts[0])
+                for marker in ('.write/config.json', '.write/styles/', '归档', '豆包试听'):
+                    self.assertIn(marker, guide)
                 self.assertIn('docs/guide.md', guide)
                 self.assertIn('references/services.md', guide)
                 for old in ('services.local.json', 'secrets.env', 'trust.json'):
@@ -109,8 +111,21 @@ class Installed(unittest.TestCase):
                 self.assertEqual(guide.count('<img ') + guide.count('!['), 6 if label == 'source' else 0)
                 if label == 'source':
                     self.assertEqual(guide, (ROOT/'README.md').read_text(encoding='utf-8'))
+                    self.assertIn('https://github.com/liuzhihang/write-skills/releases/latest', prompts[0])
+                    self.assertEqual(guide.count('width="160"'), 4)
                 else:
                     self.assertNotIn('source-only', guide)
+                    self.assertNotIn('releases/latest', install_prompt)
+                    self.assertIn('本地', prompts[0])
+                    self.assertNotIn('skill.zip', install_prompt)
+                    if label == 'plugin':
+                        self.assertIn('Antigravity', install_prompt)
+                        self.assertIn('Codex 本地插件', install_prompt)
+                        self.assertIn('source.zip', install_prompt)
+                        self.assertIn('Antigravity', prompts[0])
+                        self.assertIn('用户级插件', prompts[0])
+                    else:
+                        self.assertIn('给当前项目安装 write', prompts[0])
                     folder = 'write/' if label == 'skill' else 'write-skills/'
                     self.assertEqual({n for n in z.namelist() if not n.startswith(folder)},
                                      {'README.md', 'docs/install.md', 'docs/guide.md'})
@@ -324,6 +339,12 @@ class Installed(unittest.TestCase):
         # Repairs must never touch a private receipt or erase a user's note.
         source = 'works/demo.md'
         catalog = self.project/'works/catalog.json'
+        for existing in (dict(schemaVersion=1, items=[]), dict(schemaVersion=1, items=[], works=[])):
+            write(catalog, json.dumps(existing))
+            original = catalog.read_bytes()
+            self.assertIn('项目的登记工具', self.run_cli('catalog.mjs', 'record', '--kind', 'channels', '--title', '试音',
+                          '--accepted', '--source', source, bad=True))
+            self.assertEqual(catalog.read_bytes(), original)
         write(catalog, json.dumps(dict(schemaVersion=1, works=[dict(source=source,files=[],note='保留')])))
         stored = snapshot(private)
         self.assertIn('缺少主稿', self.run_cli('catalog.mjs', 'check', bad=True))

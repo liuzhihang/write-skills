@@ -25,9 +25,9 @@ function run() {
   const bytes = fs.existsSync(file) ? fs.readFileSync(file) : null;
   const revision = bytes ? sha256(bytes) : 'new';
   const data = bytes ? JSON.parse(bytes) : { schemaVersion: 1, works: [] };
-  if (data?.schemaVersion !== 1 || !Array.isArray(data.works) ||
+  if (data?.schemaVersion !== 1 || !Array.isArray(data.works) || Object.hasOwn(data, 'items') ||
       !data.works.every(w => typeof w?.source === 'string' && Array.isArray(w.files))) {
-    throw new Error('不支持此目录格式，请保留原件。');
+    throw new Error('不支持此目录格式，请保留原件，使用该项目的登记工具。');
   }
   if (positionals.length !== 1) throw new Error('请指定 list、check 或 record。');
   if (positionals[0] === 'list') return { revision, works:data.works.map(({kind, title, source})=>({kind,title,source})) };

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
+import { safeText } from '../lib/text.mjs';
 import { sha256 } from '../lib/paths.mjs';
 import { contentPath, readImage, readLimited } from '../preview/inputs.mjs';
 
@@ -14,6 +14,78 @@ function checkCaption(body) {
   if (/^[ \t]*#\s|<[^>]+>|!?\[[^\]]*]\([^)]+\)/m.test(body)) throw new Error('请使用纯文本配文。');
 }
 
+function formatError() {
+  throw new Error('图序记录格式无效或缺少来源字段，请保留原件并核对格式。');
+}
+
+export function checkAlt(value) {
+  if (typeof value !== 'string' || !value.trim() || /[\r\n\u0085\u2028\u2029]/u.test(value)) {
+    throw new Error('替代文字格式无效，每张图需要一条非空单行说明。');
+  }
+  return safeText(value);
+}
+
+function checkKeys(record, required, optional = []) {
+  if (!record || typeof record !== 'object' || Array.isArray(record) ||
+      required.some(k => !Object.hasOwn(record, k)) ||
+      Object.keys(record).some(k => !required.includes(k) && !optional.includes(k))) formatError();
+}
+
+function matches(actual, expected, label) {
+  if (typeof actual !== typeof expected ||
+      (typeof expected === 'number' && !Number.isInteger(actual))) formatError();
+  if (actual !== expected) throw new Error('图序记录与当前' + label + '不符，请核对原件。');
+}
+
+function checkInventory(bytes, root, source, copy, report) {
+  let input;
+  try { input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
+  catch { formatError(); }
+  const current = input?.schemaVersion !== undefined;
+  if (current) {
+    checkKeys(input, ['schemaVersion', 'copySha256', 'images']);
+    if (input.schemaVersion !== 1) formatError();
+    matches(input.copySha256, report.copySha256, '配文散列');
+  } else {
+    checkKeys(input, ['title', 'copy', 'images'], ['cards']);
+    matches(input.title, copy.title, '标题');
+    checkKeys(input.copy, ['file', 'sha256']);
+    matches(input.copy.file, path.posix.basename(source), '配文文件名');
+    matches(input.copy.sha256, report.copySha256, '配文散列');
+    if (input.cards !== undefined) {
+      checkKeys(input.cards, ['file', 'sha256']);
+      matches(input.cards.file, 'cards.md', '逐页说明文件名');
+      const file = contentPath(root, path.posix.join(path.posix.dirname(source), 'cards.md'));
+      matches(input.cards.sha256, sha256(readLimited(file, 2 * 1024 * 1024)), '逐页说明散列');
+    }
+  }
+  if (!Array.isArray(input.images)) formatError();
+  matches(input.images.length, report.images.length, '图片数量');
+  const common = ['file', 'width', 'height', 'sha256'];
+  // Historical inventories with an explicit cover/content role use zero-based order.
+  const roles = !current && Object.hasOwn(input.images[0] ?? {}, 'role');
+  const numbered = !current && Object.hasOwn(input.images[0] ?? {}, 'order');
+  for (const [index, row] of input.images.entries()) {
+    const image = report.images[index];
+    const label = '第 ' + image.order + ' 张图片';
+    if (current) {
+      checkKeys(row, [...common, 'frames', 'order'], ['alt']);
+      matches(row.order, image.order, label + '次序');
+      matches(row.frames, image.frames, label + '帧数');
+    } else {
+      const fields = [...common, 'id'];
+      if (roles) fields.push('role');
+      if (numbered || roles) fields.push('order');
+      checkKeys(row, fields, ['alt']);
+      matches(row.id, 'P' + String(image.order).padStart(2, '0'), label + '编号');
+      if (roles) matches(row.role, index === 0 ? 'cover' : 'content', label + '用途');
+      if (numbered || roles) matches(row.order, roles ? index : image.order, label + '次序');
+    }
+    for (const key of common) matches(row[key], image[key], label + '的 ' + key);
+    if (Object.hasOwn(row, 'alt')) image.alt = checkAlt(row.alt);
+  }
+}
+
 export function photoSet(root, source, copy, accepted, warnings) {
   if (accepted) checkCaption(copy.body);
   const dir = path.dirname(contentPath(root, source));
@@ -23,7 +95,8 @@ export function photoSet(root, source, copy, accepted, warnings) {
     const ext = path.extname(extra).toUpperCase();
     throw new Error('图组中有编号的 ' + ext + ' 文件，请把源图移入 source/，只保留 PNG、JPEG 或多帧 GIF 成图。');
   }
-  if (!names.length && !accepted) {
+  const inventory = contentPath(root, path.posix.join(path.posix.dirname(source), 'image-order.json'));
+  if (!names.length && !accepted && !fs.existsSync(inventory)) {
     warnings.push('未找到编号图，请在配文旁准备 01.png 等图片。');
     return { images: [] };
   }
@@ -53,14 +126,12 @@ export function photoSet(root, source, copy, accepted, warnings) {
       height: image.height, frames: image.frames ?? 1, sha256: image.sha256
     }))
   };
-  const inventory = contentPath(root, path.posix.join(path.posix.dirname(source), 'image-order.json'));
   let inventoryBytes;
-  if (accepted && fs.existsSync(inventory)) {
+  if (fs.existsSync(inventory)) {
     inventoryBytes = readLimited(inventory, 65536);
-    try {
-      if (!isDeepStrictEqual(JSON.parse(inventoryBytes), report)) throw new Error();
-    } catch {
-      throw new Error('图序记录与当前配文或素材不符，请核对并重新打包。');
+    checkInventory(inventoryBytes, root, source, copy, report);
+    for (const [index, row] of report.images.entries()) {
+      if (row.alt !== undefined) images[index].alt = row.alt;
     }
   }
   return { images, report, inventoryBytes };

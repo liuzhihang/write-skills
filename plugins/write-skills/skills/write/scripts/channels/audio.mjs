@@ -41,7 +41,9 @@ export function decode(input, format, fromApi) {
   // Identical WAV headers strip identifying metadata and make equal PCM compare equal.
   const header = Buffer.alloc(44);
   header.write('RIFF', 0);
-  header.writeUInt32LE(pcm.length + 36, 4);
+  // RIFF pads odd chunk lengths. The data size counts only PCM bytes.
+  const pad = Buffer.alloc(pcm.length % 2);
+  header.writeUInt32LE(pcm.length + pad.length + 36, 4);
   header.write('WAVEfmt ', 8);
   header.writeUInt32LE(16, 16);
   header.writeUInt16LE(1, 20);
@@ -52,5 +54,5 @@ export function decode(input, format, fromApi) {
   header.writeUInt16LE(24, 34);
   header.write('data', 36);
   header.writeUInt32LE(pcm.length, 40);
-  return { seconds, wav: Buffer.concat([header, pcm]) };
+  return { seconds, wav: Buffer.concat([header, pcm, pad]) };
 }

@@ -1,12 +1,15 @@
 # 试听与选音
 
-已有选音记录可直接跳到第 4 步复验。开始新试听时，先确认口播片段和音色来源。
+已有整条配音要用于制作时，直接交给制作方核对。已有选音记录跳到第 4 步复验。新试听先确认片段和音色来源，按用途选择流程。
+
+- **普通试听**可以只试一个声音，本人选定并确认使用权即可，无需评分。只问要给什么时，用几句话说明需要试读原文和音色 ID，估价时再补单价。提醒密钥只在本机填、付费前会确认。用户问怎么配置时再给操作步骤。
+- **准备交给制作方**时，在导入、估算和申请付费前核对项目要求的候选数、目标时长、实测范围和评分方式。需要双设备评分的批次，计划中写明首次 `select` 就带 `--review`。普通选音锁写入后无法补评分。
 
 ## 1. 同一段话试听
 
-从已确认的口播中截一段能听清关键术语和停顿的话，建议 20–30 秒，也可以更短。估读和实际音频均须在 40 秒以内。可以只试一个音色，最多四个。`displayText` 必须是口播原文的连续片段。`ttsText` 是实际要读的文字，所有候选共用，发音有改动时单独让作者核对。试听工具会拒绝疑似敏感赋值和网址。先在本地核对实际文字，不把密钥或私有链接放进试读内容。
+从已确认的口播中截一段能听清关键术语和停顿的话，建议 20–30 秒，普通试听也可以更短。工具最多支持四个候选，估读和实际音频均须在 40 秒以内。`displayText` 必须是口播原文的连续片段。`ttsText` 是实际要读的文字，所有候选共用，发音有改动时单独让作者核对。试听工具会拒绝疑似敏感赋值和网址。先在本地核对实际文字，不把密钥或私有链接放进试读内容。
 
-以下是项目内 `drafts/audition.json` 结构示例。`script` 使用项目相对路径，支持 Markdown 或纯文本，示例文件须包含这段原文。占位音色须换成用户核实过的音色 ID。单价字段单位为分每万字符，示例数字只演示格式。
+以下是普通试听的 `drafts/audition.json` 示例。`script` 使用项目相对路径，支持 Markdown 或纯文本，示例文件须包含这段原文。占位音色须换成用户核实过的音色 ID。单价字段单位为分每万字符，示例数字只演示格式。
 
 ```json
 {
@@ -22,7 +25,7 @@
 }
 ```
 
-**已有音频可直接导入。** 将 `mode` 改成 `import`，去掉 `fenPerTenThousand`，把 `candidates` 换成下列数组。每份文件须是同文录制的 MP3 或 WAV，单个不超过 16 MiB。记录真实来源、模型、音色、非敏感参数和项目内文件名。人声录制可用 `human`、`recording` 和匿名编号。先由本人核实同文和使用权，程序不识别语音内容。
+**已有试听片段可直接导入。** 将 `mode` 改成 `import`，去掉 `fenPerTenThousand`，把 `candidates` 换成下列数组。每份文件须是同文录制的 MP3 或 WAV，单个不超过 16 MiB。记录真实来源、模型、音色、非敏感参数和项目内文件名。人声录制可用 `human`、`recording` 和匿名编号。先由本人核实同文和使用权，程序不识别语音内容。
 
 ```json
 [
@@ -33,7 +36,9 @@
 
 ## 2. 估算与确认
 
-`$S` 是实际加载的 `SKILL.md` 所在目录，`$P` 为已核实的项目绝对路径。以下命令使用 Node.js 22 或更新版本。估算不创建文件、不读账号、不联网。核对 `textHash` 所对应的原稿、展示文本和实际发音文本。
+命令使用 Node.js 22+。导入、获取、选音和复验都需要 Git 检查目录归属，即使项目没有 Git 仓库。工作树内的 `.write/publishing/` 须已忽略且未跟踪。导入和获取还需要 ffmpeg 与 ffprobe。
+
+`$S` 是实际加载的 `SKILL.md` 所在目录，`$P` 为已核实的项目绝对路径。估算不创建文件、不读账号、不联网。核对 `textHash` 所对应的原稿、展示文本和实际发音文本。
 
 ```sh
 AUDITION="$S/scripts/channels/audition.mjs"
@@ -51,7 +56,7 @@ node "$AUDITION" --project-root "$P" --action plan --spec "$SPEC" --text-hash "$
 
 ## 3. 只执行已授权的分支
 
-把本次 `planHash` 传为 `$PLAN`。两种模式都先检查 ffmpeg、ffprobe，然后在 `.write/publishing/auditions/<planHash>/` 独占新建 `claim.json`。若项目受 Git 管理，先确认该目录已忽略。领取后不重复执行。导入只处理本地文件。
+把本次 `planHash` 传为 `$PLAN`。两种模式都在 `.write/publishing/auditions/<planHash>/` 独占新建 `claim.json`，领取后不重复执行。导入只处理本地文件。
 
 ```sh
 node "$AUDITION" --project-root "$P" --action import --spec "$SPEC" --text-hash "$TEXT_HASH" --plan "$PLAN"
@@ -69,16 +74,13 @@ node "$AUDITION" --project-root "$P" --action acquire --spec "$SPEC" --text-hash
 
 试听返回的 `blind/` 匿名 WAV。脚本检查单音轨、完整解码、时长、重复和近静音，并保存原始录音与统一格式的试听副本。即使只有一个候选，也请本人确认发音、停顿、听感和使用权，再传入选定的编号。
 
-```sh
-node "$AUDITION" --project-root "$P" --action select --spec "$SPEC" --plan "$PLAN" --winner "$WINNER" --rights-confirmed
-node "$AUDITION" --project-root "$P" --action verify --spec "$SPEC" --plan "$PLAN"
-```
+完整领取后，`select` 在原项目、原入口核对原稿、试听规格、批次记录和音频。补填公众号配置、轮换或移除豆包密钥不影响本地选音。选音不读 `.write/.env`，不联网，不再扣费。导入批次仍需原始音频文件。
 
-`select` 写入一次 `voice.lock.json`。保留返回的 `lockHash` 供比对。项目搬迁或 Skill 入口更新后，带上原稿、试听规格及完整的 `.write/publishing/auditions/<planHash>/` 即可用原计划散列执行 `verify`。复验只读，离线核对原稿、选音锁、领取记录和音频，不需要旧凭据。旧记录不能用于重新选音、重放请求或授权付费。
+`select` 只写一次 `voice.lock.json`。以下两种选音命令只执行一种，保留返回的 `lockHash`。已有锁只做复验，不覆盖、不重选。
 
-### 可选的双设备评分
+### 双设备评分选音
 
-需要正式评审时，在 `select` 命令追加 `--review drafts/review.json`。每个候选由本人在手机外放（`phone-speaker`）和耳机（`headphones`）各评一行。五项分数按清晰度、亲和力、语调起伏、中英切换、停顿依次填写，范围 1–5。获选者的每项须至少 4 分，无关键术语错误和负面标记。已有双设备记录按同一标准复验。
+先核对每个候选的实测时长。本人在手机外放（`phone-speaker`）和耳机（`headphones`）各评一行。五项分数按清晰度、亲和力、语调起伏、中英切换、停顿依次填写，范围 1–5。获选者的每项须至少 4 分，无关键术语错误和负面标记。已有双设备记录按同一标准复验。
 
 ```json
 {
@@ -90,4 +92,34 @@ node "$AUDITION" --project-root "$P" --action verify --spec "$SPEC" --plan "$PLA
 }
 ```
 
-示例仅说明字段。请按实际听感填写，并为其余候选补齐记录。
+示例仅说明字段。按实际听感为每个候选填完两行，保存为 `drafts/review.json` 后再选音。
+
+```sh
+node "$AUDITION" --project-root "$P" --action select --spec "$SPEC" --plan "$PLAN" --winner "$WINNER" --rights-confirmed --review drafts/review.json
+```
+
+### 普通选音
+
+仅在无需评分时执行。
+
+```sh
+node "$AUDITION" --project-root "$P" --action select --spec "$SPEC" --plan "$PLAN" --winner "$WINNER" --rights-confirmed
+```
+
+### 离线复验
+
+项目搬迁或 Skill 入口更新后，带上原稿、试听规格及完整的 `.write/publishing/auditions/<planHash>/` 即可用原计划散列执行 `verify`。复验只读，离线核对原稿、选音锁、领取记录和音频，不需要旧凭据。旧记录不能用于重放请求或授权付费。
+
+```sh
+node "$AUDITION" --project-root "$P" --action verify --spec "$SPEC" --plan "$PLAN"
+```
+
+## 5. 交给制作方复核
+
+将首次评分选音保存的 `lockHash` 作为 `$LOCK`，用原规格和同一批次只读交接。
+
+```sh
+node "$AUDITION" --project-root "$P" --action verify --spec "$SPEC" --plan "$PLAN" --reviewed-lock "$LOCK"
+```
+
+此命令复验双设备评分锁，返回对应的原稿散列、原文与读法、候选来源、原音和匿名录音散列、逐项评分与选中编号。普通选音无法证明双设备评分。缺证据时保留原批次，不重新下单，不补造评分。重新导入会生成新记录，无法证明原付费请求的来源。制作方另行核对生产使用权、作者批准和全片调用授权。不要将试听锁直接当成生产锁。

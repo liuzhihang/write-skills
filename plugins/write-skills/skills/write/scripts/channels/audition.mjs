@@ -71,14 +71,19 @@ function estimate(root, name) {
   return { spec, scriptHash, textHash, calls, units, estimatedFen };
 }
 
-function planFor(root, options, info = estimate(root, options.spec)) {
-  const { spec, textHash, calls } = info;
-  need(textHash === options['text-hash'], '口播或试听文本未确认，或已发生变化。');
+function planFor(root, options) {
+  const info = estimate(root, options.spec);
+  need(info.textHash === options['text-hash'], '口播或试听文本未确认，或已发生变化。');
+  need(!info.calls || options.action !== 'import', '本地导入需要本地音频。');
+  return buildPlan(root, info, info.calls ? inspectService(root, 'tts').fingerprint : null);
+}
+
+function buildPlan(root, info, fingerprint) {
+  const { spec, calls } = info;
   let service = null;
   let sources = null;
   if (calls) {
-    need(options.action !== 'import', '本地导入需要本地音频。');
-    const { fingerprint } = inspectService(root, 'tts');
+    need(hash(fingerprint), '缺少原批次的服务指纹。');
     service = { fingerprint, model: doubaoModel, params: audioParams };
   } else {
     sources = spec.candidates.map(c => sha256(read(root, c.file, /\.(mp3|wav)$/)));
@@ -191,17 +196,22 @@ function choose(root, options) {
   need(digest(current.spec) === digest(plan.spec) && current.textHash === plan.textHash, '原稿或试听资料有变化，请重新核对。');
   if (!verify) {
     need(plan.project === sha256(root) && plan.entry === entryHash(), '原计划仅供离线复验。');
-    const bound = planFor(root, { ...options, 'text-hash': plan.textHash }, current);
+    // Selection binds the completed batch. Only planning and paid requests need live credentials.
+    const bound = buildPlan(root, current, plan.service?.fingerprint);
     need(bound.planHash === planHash, '当前项目、入口版本、服务或导入来源与原计划不符。');
   }
   const results = readRecord('results.json');
   const { records } = results;
-  const labels = Array.from('ABCD'.slice(0, current.spec.candidates.length));
+  const { mode, displayText, ttsText, candidates } = current.spec;
+  const imported = mode === 'import';
+  const labels = Array.from('ABCD'.slice(0, candidates.length));
   need(results.claimHash === digest(claim) && results.planHash === planHash && records.length === labels.length);
   need(unique(records.map(r => r.label)) && unique(records.map(r => r.wavHash)));
   for (const [i, r] of records.entries()) {
     need(r.index === i && labels.includes(r.label) && r.label === jobs[i].label && r.requestId === jobs[i].requestId &&
       ['mp3','wav'].includes(r.format) && digest(readRecord(r.label + '.json')) === digest(r));
+    need(imported ? plan.sources[i] === r.rawHash && r.requestId === null :
+      identifier(r.requestId) && r.format === 'mp3', '录音来源与计划不一致。');
     need(sha256(evidence(root, plan, 'raw/' + r.label + '.' + r.format)) === r.rawHash &&
       sha256(evidence(root, plan, 'blind/' + r.label + '.wav')) === r.wavHash, '音频与试听记录不一致。');
   }
@@ -221,10 +231,21 @@ function choose(root, options) {
   }
   if (verify) need(digest(previous) === digest(lock), '选音记录不一致。');
   else save(root, plan, 'voice.lock.json', json(lock));
-  return { planHash, winner, file: location(plan) + 'voice.lock.json', lockHash: digest(lock) };
+  const verified = { planHash, winner, file: location(plan) + 'voice.lock.json', lockHash: digest(lock) };
+  if (options['reviewed-lock'] === undefined) return verified;
+  need(strict && verified.lockHash === options['reviewed-lock'], '交接需要匹配的双设备评分锁。');
+  const recordings = records.map(({ label, index, rawHash, wavHash, format, requestId, seconds }) => {
+    const source = candidates[index];
+    const origin = imported ?
+      { provider: source.provider, model: source.model, speaker: source.speaker, settings: source.settings } :
+      { provider: 'volcengine-doubao-tts', model: plan.service.model, speaker: source, settings: plan.service.params };
+    return { label, origin, requestId, rawHash, wavHash, format, seconds };
+  });
+  return { ...verified, mode, scriptHash: current.scriptHash, displayText, ttsText, recordings, rows: lock.review.rows };
 }
 
 export async function audition(options) {
+  need(options['reviewed-lock'] === undefined || options.action === 'verify', '评分交接只支持离线复验。');
   const root = projectRoot(options['project-root']);
   switch (options.action) {
     case 'estimate': return estimate(root, options.spec);
@@ -241,7 +262,7 @@ export async function audition(options) {
 
 if (isMain(import.meta.url)) {
   try {
-    const names = ['project-root','action','spec','text-hash','plan','calls','budget-fen','review','winner'];
+    const names = ['project-root','action','spec','text-hash','plan','calls','budget-fen','review','winner','reviewed-lock'];
     const options = Object.fromEntries(names.map(s => [s, { type: 'string' }]));
     options['rights-confirmed'] = { type: 'boolean' };
     options['authorize-payment'] = { type: 'boolean' };

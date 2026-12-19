@@ -6,8 +6,12 @@
 
 1. 列出画面必须出现的对象和彼此关系。技术示意图先确定对象如何移动、变化或被比较，再决定位置和箭头。装饰不能承担事实含义。
 2. 按实际画幅重新构图。横向封面给标题和裁切留余量，文章插图放大关键关系，贴图用 3:4 纵向画面。首图、内页和正文插图分别看一次手机尺寸。
-3. 选用[用户画风](../styles.md)，保留文字的原始数字、专名和单位。需要精确中文时，把插画和字分开制作，最后核对实际字形。只使用获准的图片、字体和标志。
+3. 选用[用户画风](../styles.md)，保留文字的原始数字、专名和单位。整页手绘时让手写文字和插画一起生成，按已确认的文字逐字验收。需要可编辑文字或精确排版时，可分别制作插画与文字再合成。只使用获准的图片、字体和标志。
 4. 有绘图工具时给出画幅、主体、留白、文字清单、相互位置和不要出现的元素。没有适合的工具时可用下方模板，或交付可直接使用的绘图说明并明确尚未成图。不要将模板图称作用户要求的水彩或其他未实现的画风。
+
+同组先核对已获认可的代表页或封面，沿用实际成图。需要看样时先交一页，在目标宽度确认笔迹、信息密度和阅读顺序后再做其余页。作者明确要求直接制作全组时按其要求执行。局部修订只改指定页面，复查相邻页的衔接。
+
+制作资料随作品留存。模型出图保存实际提示词、参考图、原始返回图和调用记录。代码出图保存实际导出的合成源、字体说明、素材和数据。完整手绘页可作为一个带散列的栅格记录，空间信息按真实图层填写。
 
 ## 不依赖生图服务的简图
 
@@ -30,7 +34,11 @@ node "$S/scripts/visuals/draw.mjs" --project-root "$P" --source drafts/card.json
 
 SVG 只需 Node.js。PNG 在 macOS 优先用 `/usr/bin/sips`，也支持 `/Applications/Google Chrome.app`。Linux 查找 `/usr/bin/` 下的 `chromium`、`google-chrome`、`chromium-browser`。需要本机有中文字体。工具不可用时将输出名改成 `.svg` 再执行，转换成发布格式后核对文字和尺寸。模板不覆盖已有文件。
 
-复杂、需要复现的 1080×1440 多元素图组，可按[空间数据格式](../../assets/schemas/scene-spec.schema.json)记录对象、位置、图层、连线、实际文件和原件散列。用 `node "$S/scripts/visuals/check-scene.mjs" --project-root "$P" --source drafts/scene.json` 核对，不要求普通图组额外写此文件。
+复杂、需要复现的 1080×1440 多元素图组，可按[空间数据格式](../../assets/schemas/scene-spec.schema.json)记录对象、位置、图层、连线、实际文件和原件散列。普通图组可省略此文件。
+
+将记录保存在 `<作品>/source/scene-spec.json` 时，`assetsLock.file`、`cards[].file` 和 `elements[].asset.file` 都相对于作品目录。保留记录里的原始 `producer`。例如 `node "$S/scripts/visuals/check-scene.mjs" --project-root "$P" --source drafts/gallery/source/scene-spec.json` 会从 `drafts/gallery/` 核对文件，整份作品移到 `works/gallery/` 后只需更新 `--source`。直接使用 `--source source/scene-spec.json` 时，作品目录就是 `--project-root`。其他位置或文件名的记录沿用 `--project-root` 解析文件引用。
+
+如果现有 `<作品>/source/scene-spec.json` 使用项目根路径，升级时将三类引用改成作品内的相对路径，核对散列后再移动作品。仍需引用项目其他目录的旧记录，可改用 `source/scene.json` 保留项目根路径规则。
 
 ## 看图
 

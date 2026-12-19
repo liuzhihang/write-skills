@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { deflateSync, crc32 } from 'node:zlib';
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync,
+  appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync,
 } from 'node:fs';
 
 import { createPreview } from '../plugins/write-skills/skills/write/scripts/preview/preview.mjs';
@@ -59,11 +59,12 @@ function png(color = 0, tag) {
 // This function also runs inside each isolated CLI process. It never delegates
 // to the original fetch and rejects unrecognized routes.
 function mockWechat(root) {
-  const state = { calls: [], writes: [], target: id(), remote: null };
+  const state = { calls: [], writes: [], target: id(), remote: null, images: new Map(), imageReads: [] };
   globalThis.fetch = async (url, init) => {
     const { hostname, pathname } = new URL(url);
     if (hostname === 'mmbiz.qpic.cn') {
       if (state.cdnDown) throw new Error('offline');
+      if (state.cdnResponse) return state.cdnResponse(url);
       return new Response(gif, { headers: { 'Content-Type': 'image/gif' } });
     }
     if (hostname !== 'api.weixin.qq.com') throw new Error('unknown host');
@@ -72,6 +73,17 @@ function mockWechat(root) {
     state.onRequest?.(route);
     if (route === 'stable_token') return Response.json({ access_token: id() });
     const body = init.body instanceof FormData ? init.body : JSON.parse(init.body);
+    if (route === '/datacube/getarticletotaldetail') {
+      if (body.begin_date !== body.end_date) throw new Error('expected one day');
+      return Response.json({ is_delay: 'true', list: [{ title: '相册', ref_date: body.begin_date },
+        { title: '其他', ref_date: body.begin_date }] });
+    }
+    if (route === 'material/get_material') {
+      state.imageReads.push(body.media_id);
+      const image = state.images.get(body.media_id);
+      if (!image) throw new Error('wrong media');
+      return state.imageResponse?.(image) ?? new Response(image);
+    }
     if (route === 'freepublish/batchget') {
       if (body.no_content !== 1) throw new Error('unexpected content request');
       return Response.json({ total_count: 2, item_count: 1, item: [{ content: {
@@ -92,7 +104,9 @@ function mockWechat(root) {
       if (!body.get('media').size) throw new Error('no file');
       if (state.deny) return Response.json({ errcode: 123, errmsg: 'PRIVATE_DIAGNOSTIC' });
       if (state.driftAfterUpload) state.drift = true;
-      return Response.json({ media_id: id(), url: 'https://mmbiz.qpic.cn/media/' + id() + '/0' });
+      const media_id = id();
+      if (route === 'material/add_material') state.images.set(media_id, body.get('media'));
+      return Response.json({ media_id, url: 'https://mmbiz.qpic.cn/media/' + id() + '/0' });
     }
     if (route === 'draft/add' || route === 'draft/update') {
       if (route === 'draft/update' && (body.index !== 0 || body.media_id !== state.target)) throw new Error('target');
@@ -140,9 +154,9 @@ function fixture(t, kind, animated = false) {
     write(dir + '/02.png', png(100));
     write(dir + '/03.png', png(200));
   }
-  function preview(title = '相册') {
+  function preview(title = '相册', tag = '#相册') {
     write(source, '# ' + title + '\n\n' + '我试了一次相册恢复，又对比了照片数量和拍摄日期。'.repeat(6) +
-      (article ? '\n\n![相册](' + image + ')' : '\n\n#相册'));
+      (article ? '\n\n![相册](' + image + ')' : '\n\n' + tag));
     return createPreview(root, options).manifest;
   }
   const manifest = preview();
@@ -421,4 +435,251 @@ test('code whitespace changes fail read-back even when prose spacing can change'
   const remote = { ...item, content: '<pre><code>if ok:<br> save()</code></pre>' };
   const client = { request: async () => ({ news_item: [remote] }) };
   await assert.rejects(readBack(client, id(), 'article', code('if ok:<br>    save()'), []), /回读/);
+});
+
+test('按日期只查单日发表统计，核对延迟和日期，不混用更新时间或分页', async t => {
+  const { home, root, add } = fixture(t, 'article');
+  const cli = wechatCLI(home, root);
+  const date = '2026-02-28';
+  const list = (...args) => cli('list', '--service-fingerprint', add['service-fingerprint'], '--date', ...args);
+  const result = JSON.parse((await list(date, '--title', '相册')).stdout);
+  assert.deepEqual(result, { account, date, delayed: true, articles: [{ title: '相册', publishedOn: date }] });
+  await assert.rejects(list('2026-02-29'), /日期/);
+  await assert.rejects(list(date, '--offset', '0'), /分页/);
+  await assert.rejects(list(date, '--count', '1'), /分页/);
+  const report = (row, delay) => publications({ publishedOn: async () => ({ list: [row], is_delay: delay }) }, { date });
+  await assert.rejects(report({ title: '相册', update_time: 1234 }, false));
+  await assert.rejects(report({ title: '相册', ref_date: '2026-02-27' }, false));
+  await assert.rejects(report({ title: '相册', ref_date: date }, 0));
+  assert.equal((await report({ title: 'password=private', ref_date: date }, 'false')).articles[0].title, '（标题已隐藏）');
+});
+
+for (const kind of ['photos', 'article']) {
+  test(kind + ' changed config invalidates the live plan but permits a fresh verified-source plan', async t => {
+    const { root, state, add, exec, receipt, configure } = fixture(t, kind);
+    const first = await prepare(root, add);
+    await exec(first);
+    const saved = receipt(first);
+    const photos = kind === 'photos';
+    if (!photos) state.remote.thumb_media_id = '';
+    const options = { ...add, action: 'update', target: state.target,
+      [photos ? 'reuse-from' : 'restore-cover']: first.planSha256 };
+    const pending = await prepare(root, options);
+    state.calls.length = 0;
+    state.writes.length = 0;
+    const config = join(root, '.write/.env');
+    if (photos) utimesSync(config, 12345, 12345);
+    else appendFileSync(config, '\nDOUBAO_TTS_API_KEY=' + id());
+    await assert.rejects(exec(pending), /已变化/);
+    assert.deepEqual(state.calls, []);
+
+    const freshOptions = dir => ({ ...options, 'service-fingerprint': inspectService(dir, 'wechat').fingerprint });
+    const fresh = await prepare(root, freshOptions(root));
+    assert.deepEqual(fresh.uploads.map(item => item.route), photos ? Array(3).fill('reuse') : ['preserve', 'reuse']);
+    assert.equal((await exec(fresh)).state, 'verified');
+    assert.deepEqual(state.writes, ['draft/update']);
+    assert.equal(receipt(first), saved);
+
+    const other = root + '-copy';
+    cpSync(root, other, { recursive: true });
+    const calls = state.calls.length;
+    const previewOptions = JSON.parse(readFileSync(join(root, add.manifest), 'utf8'));
+    const otherPreview = createPreview(other, { ...previewOptions, accepted: true });
+    await assert.rejects(prepare(other, { ...freshOptions(other), manifest: otherPreview.manifest }), /完整 verified/);
+    configure('wx' + randomUUID().replaceAll('-', '').slice(0, 16));
+    await assert.rejects(prepare(root, freshOptions(root)), /完整 verified/);
+    assert.equal(state.calls.length, calls);
+  });
+}
+
+test('legacy verified receipts require the unchanged configuration fingerprint', async t => {
+  const { root, state, add, exec, receipt, write } = fixture(t, 'photos');
+  const first = await prepare(root, add);
+  await exec(first);
+  const legacy = JSON.parse(readFileSync(join(root, first.plan), 'utf8'));
+  delete legacy.accountIdentity;
+  const bytes = JSON.stringify(legacy, null, 2) + '\n';
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  write('.write/publishing/plans/' + hash + '.json', bytes);
+  write('.write/publishing/receipts/' + hash + '.json', JSON.stringify({ ...JSON.parse(receipt(first)), planSha256: hash }));
+  const options = { ...add, action: 'update', target: state.target, 'reuse-from': hash };
+  assert.ok((await prepare(root, options)).uploads.every(asset => asset.route === 'reuse'));
+  appendFileSync(join(root, '.write/.env'), '\n# formatting only');
+  const calls = state.calls.length;
+  await assert.rejects(prepare(root, { ...options, 'service-fingerprint': inspectService(root, 'wechat').fingerprint }),
+    /完整 verified/);
+  assert.equal(state.calls.length, calls);
+});
+
+test('七张贴图仅改配文复用全部，后续只上传新字节，历史回执保持原样', async t => {
+  const { root, state, add, preview, exec, receipt, write } = fixture(t, 'photos');
+  for (let i = 4; i <= 7; i++) write('works/photos/demo/0' + i + '.png', png(i));
+  const first = await prepare(root, { ...add, manifest: preview() });
+  await exec(first);
+  const initial = receipt(first);
+  const original = structuredClone(state.remote);
+  const options = { ...add, action: 'update', target: state.target, 'reuse-from': first.planSha256 };
+  state.writes.length = 0;
+  const update = await prepare(root, { ...options, manifest: preview('相册', '#照片') });
+  assert.deepEqual(update.uploads.map(x => x.route), Array(7).fill('reuse'));
+  assert.equal((await exec(update)).state, 'verified');
+  assert.equal(state.calls.filter(route => route === 'material/get_material').length, 14);
+  assert.deepEqual(state.writes, ['draft/update']);
+  assert.equal(state.calls.at(-1), 'draft/get');
+  assert.deepEqual(state.remote.image_info, original.image_info);
+  assert.equal(state.remote.title, original.title);
+  assert.notEqual(state.remote.content, original.content);
+  assert.equal(receipt(first), initial);
+  await assert.rejects(exec(update), /禁止重放/);
+
+  write('works/photos/demo/04.png', png(42));
+  const mixed = await prepare(root, { ...options, manifest: preview(), 'reuse-from': update.planSha256 });
+  assert.equal(mixed.uploads.filter(x => x.route === 'reuse').length, 6);
+  assert.equal((await exec(mixed)).state, 'verified');
+  assert.deepEqual(state.writes, ['draft/update', 'material/add_material', 'draft/update']);
+  assert.notEqual(state.remote.image_info.image_list[3].image_media_id, original.image_info.image_list[3].image_media_id);
+  assert.equal((await prepare(root, { ...options, manifest: preview('新标题'), 'reuse-from': mixed.planSha256 }))
+    .uploads.filter(x => x.route === 'reuse').length, 7);
+});
+
+test('重复图按出现顺序分别核验同字节的不同素材，改配文不改变任一标识', async t => {
+  const { root, state, add, preview, exec, write } = fixture(t, 'photos');
+  write('works/photos/demo/03.png', png());
+  const first = await prepare(root, { ...add, manifest: preview() });
+  await exec(first);
+  const ids = () => state.remote.image_info.image_list.map(row => row.image_media_id);
+  const original = ids();
+  assert.notEqual(original[0], original[2]);
+  state.writes.length = 0;
+  const options = { ...add, action: 'update', target: state.target, 'reuse-from': first.planSha256 };
+  const update = await prepare(root, { ...options, manifest: preview('相册', '#照片') });
+  assert.deepEqual(state.imageReads, original);
+  assert.equal((await exec(update)).state, 'verified');
+  assert.deepEqual(state.imageReads, [...original, ...original]);
+  assert.deepEqual(state.writes, ['draft/update']);
+  assert.deepEqual(ids(), original);
+
+  write('works/photos/demo/04.png', png());
+  const extra = await prepare(root, { ...options, manifest: preview(), 'reuse-from': update.planSha256 });
+  assert.deepEqual(extra.uploads.map(row => row.route), ['reuse', 'reuse', 'reuse', 'material/add_material?type=image']);
+});
+
+test('素材复用只认同一目标的已核验回执，拒绝倒序、字节变化、伪造长度或类型及读图时基线漂移', async t => {
+  const { root, state, add, preview, exec, write, receipt } = fixture(t, 'photos');
+  const first = await prepare(root, add);
+  await exec(first);
+  const before = state.writes.length;
+  const calls = state.calls.length;
+  const options = { ...add, action: 'update', target: state.target, 'reuse-from': first.planSha256,
+    manifest: preview('新标题') };
+  await assert.rejects(prepare(root, { ...options, target: id() }), /verified/);
+  await assert.rejects(prepare(root, { ...options, 'restore-cover': first.planSha256 }), /只能选择/);
+  assert.equal(state.calls.length, calls);
+  state.reverse = true;
+  await assert.rejects(prepare(root, options), /基线/);
+  state.reverse = false;
+  const update = await prepare(root, options);
+  for (const response of [
+    image => new Response(new Uint8Array(image.size), { headers: { 'content-type': 'image/png' } }),
+    image => new Response(image, { headers: { 'content-type': 'image/jpeg' } }),
+    image => new Response(image, { headers: { 'content-length': image.size + 1 } }),
+    image => new Response(image, { headers: { 'content-length': 10 * 1024 * 1024 } }),
+    () => Response.json({ errcode: 123, errmsg: 'PRIVATE_DIAGNOSTIC' }),
+  ]) {
+    state.imageResponse = response;
+    await assert.rejects(prepare(root, options), /永久图片/);
+    await assert.rejects(exec(update), /永久图片/);
+  }
+  state.imageResponse = undefined;
+  state.onRequest = route => { if (route === 'material/get_material') state.drift = true; };
+  await assert.rejects(exec(update), /基线/);
+  assert.throws(() => receipt(update), { code: 'ENOENT' });
+  state.drift = false;
+  const receiptPath = '.write/publishing/receipts/' + first.planSha256 + '.json';
+  const saved = receipt(first);
+  write(receiptPath, saved + ' ');
+  await assert.rejects(exec(update), /已变化/);
+  write(receiptPath, JSON.stringify({ ...JSON.parse(saved), state: 'stopped' }));
+  await assert.rejects(prepare(root, options), /verified/);
+  assert.equal(state.writes.length, before);
+});
+
+test('仅恢复缺失的独立封面，保留服务端原始正文，拒绝冲突及读回正文变化', async t => {
+  const { root, state, add, exec, receipt } = fixture(t, 'article');
+  const first = await prepare(root, add);
+  await exec(first);
+  const saved = receipt(first);
+  const cover = state.remote.thumb_media_id;
+  const options = { ...add, action: 'update', target: state.target, 'restore-cover': first.planSha256 };
+  state.writes.length = 0;
+  state.remote.thumb_media_id = id();
+  await assert.rejects(prepare(root, options), /已有封面/);
+  state.remote.thumb_media_id = '';
+  const content = '<section>' + state.remote.content + '</section>';
+  state.remote.content = content + '他人修改';
+  await assert.rejects(prepare(root, options), /基线/);
+  state.remote.content = content;
+  const plan = await prepare(root, options);
+  assert.deepEqual(plan.uploads.map(x => x.route), ['preserve', 'reuse']);
+  state.remote.content += ' ';
+  await assert.rejects(exec(plan), /基线/);
+  state.remote.content = content;
+  assert.equal((await exec(plan)).state, 'verified');
+  assert.deepEqual(state.writes, ['draft/update']);
+  assert.equal(state.remote.thumb_media_id, cover);
+  assert.equal(state.remote.content, content);
+  assert.equal(receipt(first), saved);
+  state.remote.content += ' ';
+  await assert.rejects(check(root, { account, 'plan-sha256': plan.planSha256 }), /回读/);
+  await assert.rejects(exec(plan), /禁止重放/);
+  assert.deepEqual(state.writes, ['draft/update']);
+});
+
+test('恢复封面先核对当前正文 GIF，准备和写前均拒绝转码或失效，写后仍核对', async t => {
+  const { root, state, add, exec, receipt } = fixture(t, 'article', true);
+  const first = await prepare(root, add);
+  await exec(first);
+  state.writes.length = 0;
+  state.remote.thumb_media_id = '';
+  state.remote.content = state.remote.content.replace('/0"', '/640?wx_fmt=gif"');
+  const options = { ...add, action: 'update', target: state.target, 'restore-cover': first.planSha256 };
+  const reads = [];
+  state.cdnResponse = url => {
+    reads.push(url);
+    return new Response(png(), { headers: { 'Content-Type': 'image/png' } });
+  };
+  await assert.rejects(prepare(root, options));
+  assert.match(reads[0], /640\?wx_fmt=gif$/);
+  state.cdnResponse = undefined;
+  const plan = await prepare(root, options);
+  state.cdnResponse = () => new Response(gif.subarray(0, -1), { headers: { 'Content-Type': 'image/gif' } });
+  await assert.rejects(exec(plan), /GIF/);
+  state.cdnResponse = undefined;
+  state.cdnDown = true;
+  await assert.rejects(exec(plan), /offline/);
+  assert.throws(() => receipt(plan), { code: 'ENOENT' });
+  assert.deepEqual(state.writes, []);
+  state.cdnDown = false;
+  state.onRequest = route => { if (route === 'draft/update') state.cdnDown = true; };
+  await assert.rejects(exec(plan), /offline/);
+  assert.equal(JSON.parse(receipt(plan)).state, 'stopped');
+  await assert.rejects(exec(plan), /禁止重放/);
+  assert.deepEqual(state.writes, ['draft/update']);
+});
+
+test('普通文章更新可复用封面，响应丢失只读复核，不自动重发', async t => {
+  const { root, state, add, preview, exec, receipt } = fixture(t, 'article');
+  const first = await prepare(root, add);
+  await exec(first);
+  const update = await prepare(root, { ...add, action: 'update', target: state.target,
+    manifest: preview('新标题'), 'reuse-from': first.planSha256 });
+  state.writes.length = 0;
+  state.lost = true;
+  await assert.rejects(exec(update));
+  const saved = receipt(update);
+  assert.equal(JSON.parse(saved).operations.at(-1).status, 'uncertain');
+  assert.equal((await check(root, { account, 'plan-sha256': update.planSha256 })).state, 'matched');
+  await assert.rejects(exec(update), /禁止重放/);
+  assert.equal(receipt(update), saved);
+  assert.deepEqual(state.writes, ['media/uploadimg', 'draft/update']);
 });

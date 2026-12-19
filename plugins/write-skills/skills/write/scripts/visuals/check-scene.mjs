@@ -132,15 +132,15 @@ function validBbox(value, label, width, height) {
   }
 }
 
-function source(file) {
+function source(base, file) {
   if (typeof file !== "string" || file.split("/").some(part => !part || part.startsWith("."))) throw Error();
-  return projectPath(root, file);
+  return projectPath(base, file);
 }
 
 function checkFile(root, record, label) {
   if (!record || !validRelativeFile(record.file, label + ".file")) return;
   try {
-    const absolute = source(record.file);
+    const absolute = source(root, record.file);
     if (/\.env$/i.test(absolute) || fs.statSync(absolute).size > 32*1024*1024) throw Error();
     if (sha256(fs.readFileSync(absolute)) !== record.sha256) add(label + ".sha256 does not match.");
   } catch {
@@ -154,10 +154,14 @@ try {
   root = projectRoot(values["project-root"]);
   const specArg = safeText(values.source);
   if (!specArg.endsWith(".json")) throw Error();
-  const specPath = source(specArg);
+  const specPath = source(root, specArg);
   if (fs.statSync(specPath).size > 1024*1024) throw Error();
   spec = JSON.parse(safeText(fs.readFileSync(specPath, "utf8")));
   safeText(JSON.stringify(spec));
+  const sourceDir = path.dirname(specPath);
+  if (path.basename(specPath) === "scene-spec.json" && path.basename(sourceDir) === "source") {
+    root = projectRoot(path.dirname(sourceDir));
+  }
 } catch (error) {
   console.error("SCHEMA_INVALID");
   console.error("Expected --project-root DIR --source relative/scene.json");
@@ -177,7 +181,7 @@ if (!isObject(spec.producer)) {
   add("#/producer must be an object");
 } else {
   rejectUnknownKeys(spec.producer, producerKeys, "#/producer");
-  if (spec.producer.skill !== "write") {
+  if (!["write", "wechat-article", "wechat-photos"].includes(spec.producer.skill)) {
     add("#/producer/skill is unsupported");
   }
   if (typeof spec.producer.version !== "string" || !spec.producer.version) {

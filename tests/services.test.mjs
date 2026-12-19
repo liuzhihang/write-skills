@@ -177,6 +177,16 @@ test('配置权限过宽、软硬链接不能用于检查或请求', async t => 
   assert.equal(offline.mock.callCount(), 0);
 });
 
+test('PATH 允许系统目录末尾的斜杠，仍拒绝相对路径和其他目录', t => {
+  const { root } = setup(t);
+  process.env.PATH = '/usr/bin///';
+  assert.equal(services.runTool('git', ['--version']).status, 0);
+  for (const entry of ['usr/bin/', '/usr/local/../bin/', root + '/']) {
+    process.env.PATH = entry;
+    assert.throws(() => services.runTool('git', ['--version']), /Git.*PATH/);
+  }
+});
+
 test('Git 按外层工作树核对忽略和索引，缺少 Git 时停止', async t => {
   const { home, root, file, write, wx, offline } = setup(t);
   const future = root + '/.write/publishing/sub/plan.json';

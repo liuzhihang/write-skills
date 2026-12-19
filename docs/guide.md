@@ -52,7 +52,7 @@
 - **拟大纲、写作、口播和分镜**只需要能加载 Skill 的助手。画图需要助手有绘图工具。
 - **[本地微信预览](../plugins/write-skills/skills/write/references/preview/render-rules.md)**用 Node.js 22+，查看效果用浏览器。贴图打包另需 ffmpeg。生成可用于草稿的预览清单还需 Git。
 - **风格 ZIP 导入导出**需要 Python 3.10+。直接写规则或画风文件不需要它。
-- **[导入音频、试听和选音](../plugins/write-skills/skills/write/references/channels/audition.md)**用 Node.js 22+、Git、ffmpeg 和 ffprobe。可以只试听一个声音，本人选定并确认使用权即可。豆包还需账号、网络和本次付费授权。本版不生成完整配音、字幕或成片。
+- **[导入音频、试听和选音](../plugins/write-skills/skills/write/references/channels/audition.md)**用 Node.js 22+ 和 Git。导入或生成试听还需 ffmpeg 和 ffprobe，调用豆包需账号、网络和本次付费授权。可以只试听一个声音，音频获取完成后由本人离线选定并确认使用权。本版不生成完整配音、字幕或成片。
 - **[查发表记录](../plugins/write-skills/skills/write/references/publish/publications.md)和[操作草稿](../plugins/write-skills/skills/write/references/publish/article-draft-update.md)**用 Node.js 22+、Git、网络和公众号账号。只在授权范围内上传素材、新建或更新草稿并回读，不正式发表或群发。
 
 豆包和公众号共用[项目里的一个文件](../plugins/write-skills/skills/write/references/services.md)。两项服务的自动化验证使用模拟响应。

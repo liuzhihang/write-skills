@@ -5,8 +5,8 @@ import { accountFor, prepare, execute, check } from './drafts.mjs';
 import { DraftError, publications, queryPage, requireThat } from './wechat-api.mjs';
 
 const commands = {
-  list: ['service-fingerprint', 'title', 'offset', 'count'],
-  prepare: ['service-fingerprint', 'action', 'target', 'manifest', 'recover-gif'],
+  list: ['service-fingerprint', 'title', 'date', 'offset', 'count'],
+  prepare: ['service-fingerprint', 'action', 'target', 'manifest', 'recover-gif', 'reuse-from', 'restore-cover'],
   execute: ['action', 'target', 'confirm-plan-sha256', 'authorize-draft', 'metadata-reviewed'],
   check: ['plan-sha256', 'target'],
 };

@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { audition } from '../plugins/write-skills/skills/write/scripts/channels/audition.mjs';
 import { preflight, decode } from '../plugins/write-skills/skills/write/scripts/channels/audio.mjs';
 import { runTool } from '../plugins/write-skills/skills/write/scripts/lib/services.mjs';
+import { json, sha256 } from '../plugins/write-skills/skills/write/scripts/lib/paths.mjs';
 
 function fixture(t) {
   const home = fs.realpathSync(fs.mkdtempSync(os.tmpdir() + '/voices-'));
@@ -115,6 +116,47 @@ test('豆包密钥变化时旧付费计划在外呼前失效', async t => {
   assert.notEqual(fresh.planHash, args.plan);
 });
 
+test('首个候选返回期间修改项目配置，停止下一次付费请求', async t => {
+  const { run, setup, spec, save, root, fetch } = fixture(t);
+  if (!audioAvailable(t)) return;
+  const args = await setup();
+  fetch.mock.mockImplementation(() => {
+    save('.write/.env', 'DOUBAO_TTS_API_KEY=' + randomUUID());
+    return simulated(tone(410), spec.ttsText.length);
+  });
+  await assert.rejects(run('acquire', args), /计划发生变化/);
+  const dir = root + '/.write/publishing/auditions/' + args.plan;
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(fs.readdirSync(dir + '/raw').length, 1);
+  assert.ok(!fs.existsSync(dir + '/results.json'));
+});
+
+test('已领取的双设备试听在补配公众号后离线选音，保留本批付费证据', async t => {
+  const { run, fetch, root, save, spec, setup } = fixture(t);
+  if (!audioAvailable(t)) return;
+  const args = await setup();
+  const ids = [];
+  fetch.mock.mockImplementation((_, init) => {
+    ids.push(init.headers['X-Api-Request-Id']);
+    return simulated(tone(ids.length === 1 ? 340 : 520), spec.ttsText.length);
+  });
+  const { resultsHash } = await run('acquire', args);
+  const rows = ['A','B'].flatMap(label => ['phone-speaker','headphones'].map(device =>
+    ({ label, device, scores: [5,5,4,5,5], criticalTermErrors: 0, negativeFlags: [] })));
+  save('review.json', { resultsHash, rows });
+  fs.appendFileSync(root + '/.write/.env', '\nWECHAT_ACCOUNT=demo\nWECHAT_APP_ID=wx' +
+    randomUUID().replaceAll('-', '').slice(0,16) + '\nWECHAT_APP_SECRET=' + randomUUID());
+  await assert.rejects(run('acquire', args), /计划/);
+  const open = t.mock.method(fs, 'openSync');
+  const plan = args.plan;
+  const selected = await run('select', { plan, winner: 'B', review: 'review.json', 'rights-confirmed': true });
+  const proof = await run('verify', { plan, 'reviewed-lock': selected.lockHash });
+  assert.deepEqual(proof.recordings.map(r => r.requestId), ids);
+  assert.deepEqual(proof.rows, rows);
+  assert.ok(!open.mock.calls.some(c => c.arguments[0] === root + '/.write/.env'));
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
 test('豆包同文、固定服务、匿名试听、双设备选音、锁定后验证漂移', async t => {
   const { run, fetch, setup, key, root, save, spec } = fixture(t);
   if (!audioAvailable(t)) return;
@@ -202,10 +244,42 @@ test('本地导入模拟来源，校验不同音频、来源和文件变化，�
   const { planHash: changed } = await run('plan', args);
   const out = await run('import', { ...args, plan: changed });
   assert.equal(out.blind.length, 2);
+  save('1.mp3', tone(610));
+  await assert.rejects(run('select', { plan: changed, winner:'A', 'rights-confirmed':true }), /导入来源/);
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('单候选短试听无需评分，使用权、现用凭据和新选音仍受约束', async t => {
+test('普通选音离线复验以导入计划为准，拒绝与原音不符的结果记录', async t => {
+  const { run, save, root, spec, fetch } = fixture(t);
+  if (!audioAvailable(t)) return;
+  delete spec.fenPerTenThousand;
+  spec.mode = 'import';
+  spec.candidates = [{ provider: 'human', model: 'recording', speaker: 'one', settings: '48 kHz', file: 'one.mp3' }];
+  save('voices.json', spec);
+  save('one.mp3', tone(350));
+  const args = { 'text-hash': (await run('estimate')).textHash };
+  const { planHash: plan } = await run('plan', args);
+  await run('import', { ...args, plan });
+  const chosen = await run('select', { plan, winner: 'A', 'rights-confirmed': true });
+  assert.deepEqual(await run('verify', { plan }), chosen);
+
+  const dir = '.write/publishing/auditions/' + plan + '/';
+  const results = JSON.parse(fs.readFileSync(root + '/' + dir + 'results.json'));
+  const lock = JSON.parse(fs.readFileSync(root + '/' + chosen.file));
+  const other = tone(520);
+  save(dir + 'raw/A.mp3', other);
+  await assert.rejects(run('verify', { plan }), /音频/);
+  // Even internally consistent copies of the records must agree with the original plan.
+  const selected = { ...results.records[0], rawHash: sha256(other) };
+  results.records[0] = selected;
+  save(dir + 'A.json', selected);
+  save(dir + 'results.json', results);
+  save(chosen.file, { ...lock, selected, resultsHash: sha256(json(results)) });
+  await assert.rejects(run('verify', { plan }), /录音来源/);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('单候选短试听可在移除凭据后选音，仍核对使用权且不覆盖已有锁', async t => {
   const { run, setup, spec, save, root, fetch } = fixture(t);
   if (!audioAvailable(t)) return;
   save('voices.json', { ...spec, seconds: 4, candidates: ['one'] });
@@ -215,6 +289,7 @@ test('单候选短试听无需评分，使用权、现用凭据和新选音仍�
   const output = await run('acquire', args);
   assert.equal(output.blind.length, 1);
   const select = { plan: args.plan, winner: 'A', 'rights-confirmed': true };
+  fs.unlinkSync(root + '/.write/.env');
   await assert.rejects(run('select', { ...select, 'rights-confirmed': false }), /使用权/);
   const chosen = await run('select', select);
   await assert.rejects(run('select', select));
@@ -234,9 +309,10 @@ test('单候选短试听无需评分，使用权、现用凭据和新选音仍�
   const target = { 'project-root': root, spec: 'voices.json' };
   assert.deepEqual(await later({ ...target, action: 'verify', plan: args.plan }), chosen);
   await assert.rejects(later({ ...target, ...select, action: 'select' }), /仅供离线复验/);
-  await assert.rejects(later({ ...target, ...args, action: 'acquire' }), /计划/);
   save('.write/.env', 'DOUBAO_TTS_API_KEY=' + randomUUID());
-  await assert.rejects(run('select', select), /原计划/);
+  await assert.rejects(later({ ...target, ...args, action: 'acquire' }), /计划/);
+  await assert.rejects(run('select', select), { code: 'EEXIST' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(root + '/' + chosen.file)), lock);
   fs.unlinkSync(root + '/.write/.env');
   assert.deepEqual(await later({ ...target, action: 'verify', plan: args.plan }), chosen);
   save('script.md', spec.displayText + '原稿变了');

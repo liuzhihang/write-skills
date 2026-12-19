@@ -39,6 +39,7 @@ function compose(root, { kind, source, summary = '', author = '', cover = '', ac
 
   const files = new Map([['source.md', copy.bytes], ['theme.json', themeBytes]]);
   const result = { kind, title: copy.title, summary, author, html: '', caption: '', assets: [], cover: null };
+  let budget;
   let total = 0;
   function register(image, isCover = false) {
     if (accepted && /^drafts\//i.test(image.source)) throw new Error('请将已验收的图片放到正式目录后重新预览。');
@@ -83,13 +84,14 @@ function compose(root, { kind, source, summary = '', author = '', cover = '', ac
     if (cover) result.cover = localImage(cover, true);
     result.html = article(copy.body, theme, (name, alt) => {
       const item = localImage(name, false);
-      return item ? picture(item.src, alt) : `<span style="color:#a44020">[缺图 · ${escape(alt)}]</span>`;
+      return item ? picture(item.src, alt, theme) : `<span style="color:#a44020">[缺图 · ${escape(alt)}]</span>`;
     }, accepted, warnings);
     const projected = result.html.replace(/<img src="media\/[^"]+"/g, '<img src="' + 'x'.repeat(224) + '"');
-    if (projected.length >= 20000 || Buffer.byteLength(projected) >= MiB) {
-      if (accepted) throw new Error('超出草稿正文预算，请先试排并核对交付方式。');
-      warnings.push('正文超出草稿预算。');
-    } else if (projected.length >= 18500) warnings.push('正文接近草稿预算。');
+    const bytes = Buffer.byteLength(projected);
+    const over = projected.length >= 20000 || bytes >= MiB;
+    budget = { utf16Units: projected.length, utf8Bytes: bytes, status: over ? 'over-limit' : projected.length >= 18500 ? 'warning' : 'ok' };
+    if (over) warnings.push('正文超出草稿预算。');
+    else if (budget.status === 'warning') warnings.push('正文接近草稿预算。');
     files.set('body.html', Buffer.from(result.html));
   }
   const preview = page(result, theme);
@@ -100,14 +102,14 @@ function compose(root, { kind, source, summary = '', author = '', cover = '', ac
     assets: result.assets, coverAsset: result.cover,
     files: Object.fromEntries([...files].map(([name, bytes]) => [name, sha256(bytes)]))
   };
-  return { files, manifest, result, preview, warnings };
+  const recommendedDelivery = !accepted ? 'preview-only' : budget?.status === 'over-limit' ? 'manual-copy' : 'api-draft';
+  const delivery = { recommendedDelivery, apiDraftEligible: recommendedDelivery === 'api-draft', ...(budget && { budget }) };
+  return { files, manifest, result, preview, warnings, delivery };
 }
 
-function temporary(root, { manifest, files, preview, warnings }) {
-  // A single self-contained cache file per work can be replaced atomically.
-  const rel = cache + manifest.kind + '-' + sha256(manifest.source) + '.html';
+function cacheHtml(root, rel, html, files) {
   const file = projectPath(root, rel);
-  const body = preview.replace(/<img src="(media\/[^"]+)"/g, (_, src) =>
+  const body = html.replace(/<img src="(media\/[^"]+)"/g, (_, src) =>
     `<img src="data:image/${src.split('.').at(-1)};base64,${files.get(src).toString('base64')}"`);
   const stamp = text => `<!-- write preview ${sha256(text)} -->\n`;
   const old = fs.existsSync(file) ? readLimited(file, 320 * MiB).toString('utf8') : null;
@@ -115,7 +117,19 @@ function temporary(root, { manifest, files, preview, warnings }) {
     throw new Error('旧缓存有手动修改，已保留原件。');
   }
   replaceIfCurrent(root, rel, stamp(body) + body, old === null ? null : sha256(old));
-  return { preview: rel, eligible: false, warnings };
+  return rel;
+}
+
+function temporary(root, { manifest, files, preview, warnings, result, delivery }) {
+  let base = cache + manifest.kind + '-' + sha256(manifest.source);
+  let manualCopy;
+  if (delivery.recommendedDelivery === 'manual-copy') {
+    // A subsequent draft at the same source path must not replace either half of the pair.
+    base += '-' + sha256(json(manifest.files));
+    manualCopy = cacheHtml(root, base + '-body.html', '<meta charset="utf-8">' + result.html, files);
+  }
+  return { preview: cacheHtml(root, base + '.html', preview, files), ...(manualCopy && { manualCopy }),
+    eligible: false, delivery, warnings };
 }
 
 function privatePath(root, rel) {
@@ -127,7 +141,7 @@ function privatePath(root, rel) {
 export function createPreview(dir, options) {
   const root = projectRoot(dir);
   const built = compose(root, options);
-  if (!options.accepted) return temporary(root, built);
+  if (!built.delivery.apiDraftEligible) return temporary(root, built);
   const bytes = Buffer.from(json(built.manifest));
   const prefix = archive + sha256(bytes) + '/';
   const manifest = prefix + 'manifest.json';
@@ -144,7 +158,7 @@ export function createPreview(dir, options) {
     for (const [name, data] of pending) writeNew(root, prefix + name, data);
   }
   verifyPreview(root, manifest);
-  return { manifest, preview: prefix + 'preview.html', eligible: true, warnings: built.warnings };
+  return { manifest, preview: prefix + 'preview.html', eligible: true, delivery: built.delivery, warnings: built.warnings };
 }
 
 export function verifyPreview(dir, manifestRel) {
@@ -162,14 +176,14 @@ export function verifyPreview(dir, manifestRel) {
   // Reconstruct from current input rather than trusting any HTML, image path
   // or eligibility flag supplied in a manifest, even across installations.
   const built = compose(root, { ...manifest, accepted: true });
-  if (!bytes.equals(Buffer.from(json(built.manifest)))) throw new Error(invalid);
+  if (!built.delivery.apiDraftEligible || !bytes.equals(Buffer.from(json(built.manifest)))) throw new Error(invalid);
   for (const [name, data] of built.files) {
     if (!readLimited(privatePath(root, prefix + name), data.length).equals(data)) throw new Error(invalid);
   }
   const withPath = asset => ({ ...asset, path: prefix + asset.src });
   const { result } = built;
   return {
-    ...result, warnings: built.warnings, assets: result.assets.map(withPath), cover: withPath(result.cover),
+    ...result, delivery: built.delivery, warnings: built.warnings, assets: result.assets.map(withPath), cover: withPath(result.cover),
     manifestSha256, sourceSha256: manifest.files['source.md'], themeSha256: manifest.files['theme.json']
   };
 }
@@ -186,7 +200,7 @@ if (isMain(import.meta.url)) {
     if (positionals.length !== 1) throw new Error('请指定 article、photos 或 verify。');
     if (kind === 'verify') {
       const checked = verifyPreview(root, values.manifest);
-      console.log(json({ kind: checked.kind, manifestSha256: checked.manifestSha256, eligible: true, warnings: checked.warnings }));
+      console.log(json({ kind: checked.kind, manifestSha256: checked.manifestSha256, eligible: true, delivery: checked.delivery, warnings: checked.warnings }));
     } else console.log(json(createPreview(root, { ...values, kind })));
   } catch (e) {
     const fallback = e.code === 'ENOENT' ? '缺少原稿、素材或快照，请核对输入。' : '预览未完成，请核对参数、文件及权限。';

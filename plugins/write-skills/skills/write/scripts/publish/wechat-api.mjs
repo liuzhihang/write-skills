@@ -21,7 +21,15 @@ export function displayTitle(value) {
   return sensitive(value) || /[\x00-\x1f<>]|https?:|(?:key|sign)\s*[:=]/i.test(value) ? '（标题已隐藏）' : value;
 }
 
-export function queryPage({ offset = '0', count = '20', title }) {
+export function queryPage(options) {
+  const { offset = '0', count = '20', title, date } = options;
+  if (date !== undefined) {
+    const day = Date.parse(date + 'T00:00:00Z');
+    requireThat(typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(day) &&
+      new Date(day).toISOString().slice(0, 10) === date && options.offset === undefined &&
+      options.count === undefined && title !== '', '请指定有效日期 YYYY-MM-DD，单日查询不能分页。');
+    return { date };
+  }
   requireThat(/^\d+$/.test(offset) && Number.isSafeInteger(+offset) &&
     /^\d+$/.test(count) && +count >= 1 && +count <= 20 && title !== '',
   '请指定非负偏移和 1–20 条记录。');
@@ -31,6 +39,17 @@ export function queryPage({ offset = '0', count = '20', title }) {
 export async function publications(client, options) {
   const { title } = options;
   const query = queryPage(options);
+  if (query.date) {
+    const { list, is_delay } = await client.publishedOn(query.date);
+    requireThat(Array.isArray(list) && [true, false, 'true', 'false'].includes(is_delay));
+    const articles = [];
+    for (const entry of list) {
+      requireThat(entry?.ref_date === query.date);
+      const label = displayTitle(entry.title);
+      if (title === undefined || title === entry.title) articles.push({ title: label, publishedOn: query.date });
+    }
+    return { account: client.account, date: query.date, delayed: is_delay === true || is_delay === 'true', articles };
+  }
   const page = await client.request('freepublish/batchget', query);
   const { total_count: total, item_count: size, item = [] } = page;
   requireThat(Number.isSafeInteger(total) && total >= 0 && Array.isArray(item) &&
@@ -145,6 +164,15 @@ export function baseline(item) {
   return { title: displayTitle(item.title), sha256: digest(item) };
 }
 
+export function restoreArticle(item, cover) {
+  requireThat([undefined, null, ''].includes(item.thumb_media_id), '草稿已有封面，禁止覆盖。');
+  const { title, content, author = '', digest } = item;
+  requireThat(typeof content === 'string' && content.length > 0 && content.length < 20000 &&
+    Buffer.byteLength(content) < 1024 * 1024 && !/<(?:script|iframe|object|embed|video)\b/i.test(content),
+    '无法安全保留现有正文，请只读核对。');
+  return { article_type: 'news', title, content, ...preserved(item), author, digest, thumb_media_id: mediaId(cover) };
+}
+
 export function draftBody(preview, uploads, previous) {
   const keep = previous ? preserved(previous) : { need_open_comment: 0, only_fans_can_comment: 0 };
   const title = preview.title;
@@ -203,9 +231,10 @@ export function compareFields(item) {
   return { sha256: digest(fields), urls };
 }
 
-export async function readBack(client, target, kind, expected, assets) {
-  const actual = compareFields(await getDraft(client, target, kind));
-  requireThat(actual.sha256 === expected, '草稿回读与计划不一致，请只读核实。');
+export async function readBack(client, target, kind, expected, assets, bodySha256) {
+  const item = await getDraft(client, target, kind);
+  const actual = compareFields(item);
+  requireThat(actual.sha256 === expected && (bodySha256 === undefined || digest(item.content) === bodySha256), '草稿回读与计划不一致，请只读核实。');
   for (const [i, asset] of assets.entries()) {
     if (asset.role === 'body' && asset.type === 'image/gif') await verifyGif(actual.urls[i], asset.sha256);
   }

@@ -21,7 +21,7 @@
       "additionalProperties": false,
       "required": ["skill", "version"],
       "properties": {
-        "skill": {"enum": ["write"]},
+        "skill": {"enum": ["write", "wechat-article", "wechat-photos"]},
         "version": {"type": "string", "minLength": 1}
       }
     },

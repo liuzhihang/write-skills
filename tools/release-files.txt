@@ -52,6 +52,7 @@ plugins/write-skills/skills/write/references/channels/audition.md
 plugins/write-skills/skills/write/references/channels/workflow.md
 plugins/write-skills/skills/write/references/photos/editorial.md
 plugins/write-skills/skills/write/references/photos/packaging.md
+plugins/write-skills/skills/write/references/preview/component-theme.md
 plugins/write-skills/skills/write/references/preview/render-rules.md
 plugins/write-skills/skills/write/references/project-layout.md
 plugins/write-skills/skills/write/references/publish/article-draft-update.md
@@ -87,6 +88,7 @@ plugins/write-skills/skills/write/scripts/services/inspect.mjs
 plugins/write-skills/skills/write/scripts/visuals/check-scene.mjs
 plugins/write-skills/skills/write/scripts/visuals/draw.mjs
 tests/animated-gif.test.mjs
+tests/audition-handoff.test.mjs
 tests/photos.test.mjs
 tests/preferences.test.mjs
 tests/preview.test.mjs

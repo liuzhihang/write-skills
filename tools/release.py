@@ -123,10 +123,20 @@ def archives(version, files):
     guide = re.sub(r'<!-- source-only -->.*?<!-- /source-only -->\n?', '', readme, flags=re.S)
     require('source-only' not in guide, '检查 README 中源码专属段落的起止标记')
     guide = guide.replace('# write-skills\n', f'# write-skills {version}\n', 1)
-    guide = re.sub(r'\n{3,}', '\n\n', guide).rstrip() + '\n\n完整图文案例见同版源码包。\n'
-    docs = {'README.md': guide, 'docs/install.md': files['docs/install.md'].decode(),
-            'docs/guide.md': files['docs/guide.md'].decode()}
     for package, skill in [(direct, 'write/'), (plugin, 'write-skills/skills/write/')]:
+        note = ''
+        action = '给当前项目安装 write'
+        if package is plugin:
+            note = '本包适用于 Antigravity 等通用插件宿主，也可直装 Skill。Codex 本地插件请用同版 `*-source.zip`。\n\n'
+            action = '安装 write。Antigravity 使用用户级插件，其他客户端优先在当前项目直装 Skill'
+        intro = (f'## 快速安装\n\n{note}'
+                 '只有 ZIP 时，先到下载该版本的发行页取 `SHA256SUMS`。在写作项目中，把这两个文件的本地路径发给助手，再说一句。\n\n'
+                 f'> 请校验我提供的本地安装包与同版 SHA256SUMS，按包内 docs/install.md {action}。已有安装不要覆盖，最后告诉我怎么调用。\n\n'
+                 '[查看本地安装说明](docs/install.md)\n')
+        local = guide.replace('## 快速安装\n', intro, 1)
+        local = re.sub(r'\n{3,}', '\n\n', local).rstrip() + '\n\n完整图文案例见同版源码包。\n'
+        docs = {'README.md': local, 'docs/install.md': files['docs/install.md'].decode(),
+                'docs/guide.md': files['docs/guide.md'].decode()}
         for name, text in docs.items():
             start = '](../' if name.startswith('docs/') else ']('
             package[name] = text.replace(start + prefix + 'skills/write/', start + skill).encode()

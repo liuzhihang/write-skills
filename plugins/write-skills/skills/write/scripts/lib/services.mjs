@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import inspector from 'node:inspector';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -27,7 +28,8 @@ function guarded(fn) {
 // Only known system tool directories. No shell, project scripts or inherited Git settings.
 export function runTool(command, args, options = {}) {
   const allowed = ['/usr/bin', '/bin', '/opt/homebrew/bin', '/usr/local/bin'];
-  const dirs = (process.env.PATH || '').split(path.delimiter).filter(d => allowed.includes(d));
+  const dirs = (process.env.PATH || '').split(path.delimiter)
+    .map(dir => dir.replace(/\/+$/, '')).filter(dir => allowed.includes(dir));
   check(['git', 'ffmpeg', 'ffprobe'].includes(command), '不支持此系统工具。');
   const hint = '未找到可执行的 ' + (command === 'git' ? 'Git' : command) +
     '。请检查 PATH，脚本只查找 ' + allowed.join('、') + '。';
@@ -151,14 +153,23 @@ function resolveService(dir, kind) {
   } else {
     check(secret, '请在 .write/.env 填写 DOUBAO_TTS_API_KEY。');
   }
-  const fingerprint = hash([root, String(dev), String(ino), kind, account, appId, version]);
+  const identityFields = [root, String(dev), String(ino), kind, account, appId];
+  const fingerprint = hash([...identityFields, version]);
   const summary = { root, kind, account, fingerprint };
   if (wechat) summary.maskedAppId = '***' + appId.slice(-4);
-  return { summary, appId, secret };
+  return { summary, appId, secret, accountIdentity: wechat ? hash(identityFields) : undefined };
 }
 
 export function inspectService(root, kind) {
   return guarded(() => resolveService(root, kind).summary);
+}
+
+// Historical draft evidence binds the project and AppID independently of the current configuration revision.
+export function inspectWechatAccount(root) {
+  return guarded(() => {
+    const { summary, accountIdentity } = resolveService(root, 'wechat');
+    return { account: summary.account, fingerprint: summary.fingerprint, accountIdentity };
+  });
 }
 
 function currentService(root, kind, expected) {
@@ -184,9 +195,10 @@ const wechatApi = 'https://api.weixin.qq.com/cgi-bin/';
 const media = ['material/add_material?type=image', 'media/uploadimg'];
 const routes = ['draft/add', 'draft/get', 'draft/update', 'freepublish/batchget', ...media];
 async function wechatResponse(endpoint, data, forbidden) {
+  const url = endpoint.startsWith('datacube/') ? 'https://api.weixin.qq.com/' + endpoint : wechatApi + endpoint;
   let result;
   try {
-    result = await (await post(wechatApi + endpoint, data)).json();
+    result = await (await post(url, data)).json();
     if (!result || typeof result !== 'object' || Array.isArray(result) ||
         (Object.hasOwn(result, 'errcode') && !Number.isSafeInteger(result.errcode)) ||
         JSON.stringify(result).includes(forbidden)) throw new Error();
@@ -202,12 +214,40 @@ export async function openWechat(root, expected) {
     grant_type: 'client_credential', appid: appId, secret, force_refresh: false
   }, secret);
   check(typeof token === 'string' && /^[!-~]{1,2048}$/.test(token), '微信认证未完成。');
+  const auth = 'access_token=' + encodeURIComponent(token);
   return {
     account: summary.account, fingerprint: expected,
+    async publishedOn(date) {
+      check(typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date), '请指定单日日期。');
+      currentService(summary.root, 'wechat', expected);
+      return wechatResponse('datacube/getarticletotaldetail?' + auth, { begin_date: date, end_date: date }, token);
+    },
+    async getImage(mediaId) {
+      check(typeof mediaId === 'string' && /^[A-Za-z0-9_-]{16,256}$/.test(mediaId), '请核对永久图片标识。');
+      currentService(summary.root, 'wechat', expected);
+      // Keep the authenticated response, its URL and the image itself inside the client.
+      try {
+        const response = await post(wechatApi + 'material/get_material?' + auth, { media_id: mediaId });
+        const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+        const length = response.headers.get('content-length');
+        const limit = 10 * 1024 * 1024;
+        if (response.status !== 200 || !['image/png', 'image/jpeg', 'image/gif'].includes(type) ||
+          (length !== null && (!/^\d+$/.test(length) || +length >= limit))) throw new Error();
+        const hash = createHash('sha256');
+        let size = 0;
+        for await (const chunk of response.body) {
+          size += chunk.byteLength;
+          if (size >= limit) throw new Error();
+          hash.update(chunk);
+        }
+        if (!size || (length !== null && +length !== size)) throw new Error();
+        return { sha256: hash.digest('hex'), size, type };
+      } catch { throw new ServiceError('永久图片读取失败，请核对素材、格式和权限。'); }
+    },
     async request(route, body) {
       check(routes.includes(route) && media.includes(route) === (body instanceof FormData), '微信接口或请求格式不受支持。');
       currentService(summary.root, 'wechat', expected);
-      return wechatResponse(route + (route.includes('?') ? '&' : '?') + 'access_token=' + encodeURIComponent(token), body, token);
+      return wechatResponse(route + (route.includes('?') ? '&' : '?') + auth, body, token);
     }
   };
 }

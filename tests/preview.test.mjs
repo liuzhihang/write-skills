@@ -154,6 +154,19 @@ test('文章预览固定标题、正文、封面、摘要、图序及主题，�
   assert.throws(() => verifyPreview(other, manifest));
 });
 
+test('预览区分用户和项目配置路径，不跟随目录链接或暴露真实主目录', t => {
+  const { root, file } = setup(t);
+  const preview = () => createPreview(root, { source: options.source, kind: 'article' });
+  for (const [dir, hint] of [[path.join(process.env.HOME, '.config'), '~/.config/write-skills/config.json'],
+                             [file('.write'), '.write/config.json']]) {
+    fs.symlinkSync(root, dir);
+    assert.throws(preview, e => e.message.startsWith(hint) && e.message.includes('链接') &&
+      !e.message.includes(process.env.HOME));
+    fs.unlinkSync(dir);
+  }
+  assert.equal(preview().eligible, false);
+});
+
 test('拒绝目录越界、链接、隐藏文件、安装目录和恶意主题', t => {
   const { root, file, put } = setup(t);
   const preview = source => createPreview(root, { source, kind: 'article' });
@@ -190,7 +203,7 @@ test('仅有效的当前主题和合格渠道输入可进入快照', t => {
     assert.throws(() => createPreview(root, { ...options, ...extra }));
   }
   for (const text of ['正文', '# 标题\n\n![图](missing.png)', '# 标题\n\n![图](https://example.org/a.png)',
-    '# 标题\n\n' + '文'.repeat(20000), '# 标题\n\n```\n未闭合', '# 标题\n\n<script>alert(1)</script>']) {
+    '# 标题\n\n```\n未闭合', '# 标题\n\n<script>alert(1)</script>']) {
     put(options.source, text);
     assert.throws(() => createPreview(root, options));
   }
@@ -276,4 +289,123 @@ test('正文静态图必须小于 1 MiB，普通试排与独立封面仍可使�
   }
   put('works/demo/large.png', paddedPng(limit - 1));
   assert.equal(createPreview(root, options).eligible, true);
+});
+
+test('极简主题旧预览逐字节复现', t => {
+  const {root, put, read} = setup(t);
+  const body = '文字'.repeat(60) + '\n\n## 小节\n\n- **观察**\n\n> 引用\n\n[来源](https://example.org)\n\n![示意](photo.png)';
+  put(options.source, '# 样例\n\n' + body);
+  put('works/demo/photo.png', png);
+  const output = createPreview(root, {...options, author:'', summary:'摘要'});
+  const manifest = JSON.parse(read(output.manifest));
+  assert.equal(manifest.files['body.html'], '07371e2ddce240205a789f9de77103588b4df93f68adb45f7488db9eeadb5c44');
+  assert.equal(manifest.files['preview.html'], '14cdf7c896bba172b20a45ac12a5f627950fa67d07743e28305bcedc4783a4b0');
+  assert.equal(verifyPreview(root, output.manifest).delivery.recommendedDelivery, 'api-draft');
+});
+
+test('预算以最终正文计算，超限定稿输出仅含正文的独立手动复制页', t => {
+  const {root, file, put, read} = setup(t);
+  const note = '# 样例\n\n' + prose + '\n\n![示意](loop.gif)';
+  put(options.source, note);
+  const before = createPreview(root, {...options, accepted:false});
+  assert.equal(before.delivery.recommendedDelivery, 'preview-only');
+  const originalUnits = before.delivery.budget.utf16Units;
+  for (const [units, status] of [[18499,'ok'], [18500,'warning'], [19999,'warning'], [20000,'over-limit']]) {
+    put(options.source, note.replace(prose, prose + '字'.repeat(units - originalUnits)));
+    const output = createPreview(root, options);
+    assert.equal(output.delivery.budget.utf16Units, units);
+    assert.equal(output.delivery.budget.status, status);
+    assert.ok(output.delivery.budget.utf8Bytes > units);
+    if (units < 20000) {
+      assert.equal(verifyPreview(root, output.manifest).delivery.apiDraftEligible, true);
+      continue;
+    }
+    assert.equal(output.eligible, false);
+    assert.equal(output.manifest, undefined);
+    assert.equal(output.delivery.recommendedDelivery, 'manual-copy');
+    assert.throws(() => verifyPreview(root, output.manualCopy));
+    assert.doesNotMatch(read(output.manualCopy), /分享摘要与封面|<h1|一次恢复照片的尝试|记录者|样例/);
+    assert.match(read(output.manualCopy), /data:image\/gif;base64/);
+    assert.match(read(output.preview), /分享摘要与封面/);
+    const articleA = read(options.source);
+    const pairA = [read(output.preview), read(output.manualCopy)];
+    put(options.source, articleA.replace('样例', '第二稿'));
+    const next = createPreview(root, {...options, accepted:false});
+    assert.equal(next.delivery.recommendedDelivery, 'preview-only');
+    assert.equal(next.preview, before.preview);
+    assert.match(read(next.preview), /第二稿/);
+    assert.deepEqual([read(output.preview), read(output.manualCopy)], pairA);
+    const pairB = createPreview(root, {...options, summary:'新的分享摘要'});
+    assert.notEqual(pairB.preview, output.preview);
+    assert.notEqual(pairB.manualCopy, output.manualCopy);
+    assert.deepEqual([read(output.preview), read(output.manualCopy)], pairA);
+    put(options.source, articleA);
+    fs.writeFileSync(file(output.manualCopy), '手改');
+    assert.throws(() => createPreview(root, options), /手动修改/);
+    assert.equal(read(output.manualCopy), '手改');
+  }
+});
+
+test('项目组件主题渲染标题、列表、引用、图注与代码并拒绝白名单外的声明', t => {
+  const {root, put, read} = setup(t);
+  const keys = ('root paragraph paragraphMixedLatin h2 h2Number h2Text h3 h4 blockquote blockquoteParagraph unorderedList orderedList listItem ' +
+    'pre inlineCode citationText citationMarker references referencesTitle referenceItem referenceNumber referenceLabel referenceUrl ' +
+    'strong emphasis delete figure image figcaption hr table th td').split(' ');
+  const palette = 'text strong muted accent accentDeep highlight link quoteBackground codeBackground codeText surfaceBorder border'.split(' ');
+  const theme = { id:'paper', colors:Object.fromEntries(palette.map(k => [k,'#234567'])),
+    styles:Object.fromEntries(keys.map(k => [k,''])) };
+  Object.assign(theme.styles, {root:"font:17px/1.7 'Sample Sans',sans-serif", h2:'display:flex', h2Text:'font-size:20px',
+    unorderedList:'padding-left:21px', pre:'white-space:pre-wrap', blockquote:'border-left:2px solid #123456',
+    strong:'background:linear-gradient(transparent 50%,#123456 50%)', figure:'text-align:center', image:'width:100%;height:auto'});
+  put('.write/config.json', JSON.stringify({ schemaVersion:1, style:{articleTheme:'paper'} }));
+  const set = value => put('.write/styles/paper.json', JSON.stringify(value));
+  set(theme);
+  put(options.source, '# 复核\n\n' + prose + '\n\n## 图例\n\n- **一步**\n\n> 引用\n\n~~~\n演示\n~~~\n\n![示意](loop.gif)');
+  const output = createPreview(root, options);
+  const checked = verifyPreview(root, output.manifest);
+  const html = checked.html;
+  for (const text of ['<h2 style="display:flex"><span>01</span>', 'font-size:20px', '<ul style="padding-left:21px">',
+    'linear-gradient(transparent 50%,#123456 50%)', 'border-left:2px solid #123456', 'white-space:pre-wrap',
+    '<figure style="text-align:center"><img', '<figcaption>示意</figcaption>']) assert.ok(html.includes(text), text);
+  for (const value of ['display:none', 'font:17px/1.7 x" y', 'background:url(https://example.org/)', 'position:absolute',
+    'color:#123456;anything:0', 'width:var(--x)', 'background:linear-gradient(red, blue)', 'color:#123456\n']) {
+    set({...theme, styles:{...theme.styles, root:value}});
+    assert.throws(() => createPreview(root, options), /格式有误/);
+    assert.throws(() => verifyPreview(root, output.manifest));
+  }
+  set({...theme, styles:{...theme.styles, extra:''}});
+  assert.throws(() => createPreview(root, options));
+  set(theme);
+  assert.equal(verifyPreview(root, output.manifest).html, html);
+  assert.doesNotMatch(html, /分享摘要与封面|记录者/);
+  assert.match(read(output.preview), /分享摘要与封面/);
+});
+
+test('图组预览从已核验图序取替代文字并转义，配文不混入图片说明', t => {
+  const {root, put, read} = setup(t);
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAAECAIAAADETxJQAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAIUlEQVR4nDXJMQoAAAiAQIX+/2WjIacDBQJj+E5WMrdQWnkSBw3ResJjAAAAAElFTkSuQmCC', 'base64');
+  const source = 'works/demo/post.md', copy = '# 图册\n\n两张小样。\n\n#观察';
+  const images = ['01.png','02.png'].map((file, index) => {
+    put('works/demo/' + file, image);
+    return {order:index + 1, file, width:3, height:4, frames:1, sha256:sha256(image)};
+  });
+  images[0].alt = '第一张里的“甲”与 "乙" <丙>';
+  put(source, copy);
+  put('works/demo/image-order.json', JSON.stringify({schemaVersion:1, copySha256:sha256(copy), images}));
+  const output = createPreview(root, {kind:'photos', source, accepted:true});
+  assert.match(read(output.preview), /alt="第一张里的“甲”与 &quot;乙&quot; &lt;丙&gt;"/);
+  assert.match(read(output.preview), /alt="第 2 张"/);
+  assert.doesNotMatch(verifyPreview(root, output.manifest).caption, /第一张|第二张/);
+});
+
+test('手机阅读提示仅用于复核，不删节正文或改变渠道资格', t => {
+  const {root, put} = setup(t);
+  const code = '~~~\n' + 'line\n'.repeat(26) + '~~~';
+  put(options.source, '# 样例\n\n' + '文'.repeat(6900) + '\n\n' + [code,code,code].join('\n\n'));
+  const output = createPreview(root, options);
+  for (const text of ['180','25','连续','分钟']) assert.ok(output.warnings.some(note => note.includes(text)), text);
+  assert.equal(output.delivery.recommendedDelivery, 'api-draft');
+  const {html} = verifyPreview(root, output.manifest);
+  assert.match(html, /文{6900}/u);
+  assert.ok(!output.warnings.some(note => html.includes(note)));
 });

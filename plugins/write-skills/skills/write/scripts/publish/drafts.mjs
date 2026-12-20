@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { entryHash, json, projectPath, replaceIfCurrent, sha256, writeNew } from '../lib/paths.mjs';
-import { assertGitPrivate, inspectWechatAccount, openWechat } from '../lib/services.mjs';
+import { ServiceError, assertGitPrivate, inspectWechatAccount, openWechat } from '../lib/services.mjs';
 import { verifyPreview } from '../preview/preview.mjs';
 import {
   DraftError, baseline, compareFields, digest, displayTitle, draftBody, getDraft,
@@ -110,14 +110,14 @@ function verifiedSource(root, source, account, target, preview, assets) {
 
 async function boundBaseline(client, plan) {
   const item = await getDraft(client, plan.target, plan.kind);
-  if (!plan.source) return { item, snapshot: baseline(item) };
+  if (!plan.source) return { item, snapshot: baseline(item, plan) };
   const { restoreCover, expected, ids } = plan.source;
   const checked = restoreCover ? restoreArticle(item, ids[0]) : item;
   const remote = plan.kind === 'photos' ? checked.image_info?.image_list?.map(row => row.image_media_id) : [checked.thumb_media_id];
   const { sha256, urls } = compareFields(checked);
   requireThat(sha256 === expected && digest(remote) === digest(ids),
     '远端基线与已核验回执不符，请核对内容和图序。');
-  const snapshot = { ...baseline(checked), sha256: digest(item), ...(restoreCover ? { bodySha256: digest(item.content) } : {}) };
+  const snapshot = { ...baseline(checked, plan), sha256: digest(item), ...(restoreCover ? { bodySha256: digest(item.content) } : {}) };
   return { item, snapshot, urls };
 }
 
@@ -133,7 +133,7 @@ async function verifyImages(client, plan, urls) {
 
 // Derive every operation again from the qualified preview. The plan itself
 // cannot supply executable API routes, upload paths or replacement HTML.
-function derive(root, account, { action, target, manifest, recovery, source, id }, previous) {
+function derive(root, account, { action, target, manifest, recovery, source, id, comments, authorMode }, previous) {
   requireThat(action === 'add' ? target == null : action === 'update' && mediaId(target),
     '新建不能指定目标，更新须提供唯一目标。');
   requireThat(typeof manifest === 'string' && manifest.startsWith(directory) && !/[?#]/.test(manifest),
@@ -162,6 +162,19 @@ function derive(root, account, { action, target, manifest, recovery, source, id 
     contentSha256: digest([title, preview.author, preview.summary, preview.html, preview.caption]),
     assets, recovery: reuse, draft: 'draft/' + action, readBack: 'draft/get',
   };
+  if (action === 'add') {
+    plan.comments = comments === undefined ? 'off' : comments;
+    requireThat(['off', 'all', 'fans'].includes(plan.comments), '新建评论设置仅支持 off、all 或 fans。');
+  } else {
+    requireThat(comments === undefined, '更新只能沿用原评论设置。');
+  }
+  if (authorMode === 'clear') {
+    requireThat(action === 'update' && kind === 'article' && !source?.restoreCover && !preview.author,
+      '只有更新文章且预览未另填署名时才能明确清空署名。');
+    plan.authorMode = 'clear';
+  } else if (action === 'update' && kind === 'article') {
+    plan.authorMode = source?.restoreCover || !preview.author ? 'preserve' : 'set';
+  }
   if (source) {
     requireThat(action === 'update' && !recovery, '素材复用和封面恢复仅适用于指定草稿更新。');
     plan.source = verifiedSource(root, source, account, target, preview, assets);
@@ -177,7 +190,8 @@ export async function prepare(root, options) {
   requireThat([recovery, reuse, restore].filter(value => value != null).length <= 1, '只能选择一种恢复或复用方式。');
   const source = reuse === undefined && restore === undefined ? null :
     { planSha256: reuse ?? restore, restoreCover: restore !== undefined };
-  const { plan, preview } = derive(root, account, { ...options, recovery, source, id: randomUUID() }, null);
+  const authorMode = options['clear-author'] === true ? 'clear' : undefined;
+  const { plan, preview } = derive(root, account, { ...options, recovery, source, authorMode, id: randomUUID() }, null);
   if (plan.target || plan.recovery) {
     const client = await openWechat(root, account.fingerprint);
     if (plan.target) {
@@ -194,6 +208,7 @@ export async function prepare(root, options) {
   writeNew(root, planFile(hash), bytes);
   readPlan(root, hash);
   return { planSha256: hash, plan: planFile(hash), account: plan.account, kind: plan.kind,
+    comments: plan.comments, authorMode: plan.authorMode,
     title: plan.title, action: plan.action, target: plan.target, baseline: plan.baseline, warnings: preview.warnings,
     uploads: plan.assets.map(({ role, route, sha256 }) => ({ role, route, sha256 })) };
 }
@@ -246,16 +261,25 @@ export async function execute(root, options) {
   function save(state) {
     record.state = state;
     const bytes = json(record);
-    replaceIfCurrent(root, file, bytes, revision, assertGitPrivate);
+    try {
+      replaceIfCurrent(root, file, bytes, revision, assertGitPrivate);
+    } catch {
+      return false;
+    }
     revision = sha256(bytes);
+    return true;
   }
+  const action = plan.target ? '更新' : '新建';
   async function send(operation, body, validate) {
     // Awaiting a prior upload, CDN check or draft/get gives the author time
     // to change the work. Re-derive all bindings before each individual write.
     verify();
     record.operations.push(operation);
     operation.status = 'pending';
-    save('writing');
+    if (!save('writing')) {
+      record.operations.pop();
+      throw new DraftError('回执未能保存，本次请求未发送。');
+    }
     try {
       const value = validate(await client.request(operation.route, body));
       Object.assign(operation, value, { status: 'succeeded' });
@@ -265,7 +289,8 @@ export async function execute(root, options) {
       if (operation.status === 'rejected') operation.code = error.code;
       throw error;
     }
-    save('acknowledged');
+    requireThat(save('acknowledged'), operation.route === plan.draft
+      ? '已确认' + action + '草稿，但写入确认未能保存。' : '已确认素材上传，但上传确认未能保存。');
     return operation;
   }
 
@@ -284,7 +309,7 @@ export async function execute(root, options) {
     }
     const previous = (await unchanged(client, plan))?.item;
     const article = plan.source?.restoreCover
-      ? restoreArticle(previous, plan.source.ids[0]) : draftBody(preview, uploads, previous);
+      ? restoreArticle(previous, plan.source.ids[0]) : draftBody(preview, uploads, previous, plan);
     const body = plan.target ? { media_id: plan.target, index: 0, articles: article } : { articles: [article] };
     record.expected = compareFields(article).sha256;
     const write = await send({ route: plan.draft }, body, result => {
@@ -293,11 +318,14 @@ export async function execute(root, options) {
       return { mediaId: plan.target };
     });
     record.readBack = await readBack(client, write.mediaId, plan.kind, record.expected, plan.assets, plan.baseline?.bodySha256);
-    save('verified');
+    requireThat(save('verified'), '草稿已写入且回读一致，最终回执未能保存。请只读核实，禁止重放。');
     return { state: record.state, planSha256: hash, target: write.mediaId, receipt: file };
   } catch (error) {
-    save('stopped');
-    throw error;
+    // Never downgrade a successful read-back or hide the original service error.
+    if (record.readBack || save('stopped')) throw error;
+    const reason = error instanceof DraftError || error instanceof ServiceError ? error.message : '操作中断。';
+    const confirmed = record.operations.some(op => op.route === plan.draft && op.status === 'succeeded');
+    throw new DraftError(reason + ' 停止回执未能保存，' + (confirmed ? '已确认' : '未确认') + action + '草稿。请只读核实，禁止重放。');
   }
 }
 

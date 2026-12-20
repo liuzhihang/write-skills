@@ -2,16 +2,39 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { safeText } from '../lib/text.mjs';
 import { sha256 } from '../lib/paths.mjs';
-import { contentPath, readImage, readLimited } from '../preview/inputs.mjs';
+import { contentPath, MiB, readCopy, readImage, readLimited } from '../preview/inputs.mjs';
 
-function checkCaption(body) {
-  const lines = body.trim().split('\n');
+export function checkCaption(body) {
+  if (typeof body !== 'string' || body.length >= 20000 || Buffer.byteLength(body) >= MiB) {
+    throw new Error('配文超出草稿预算，需要少于 20000 个 UTF-16 单元和 1 MiB。');
+  }
+  safeText(body);
+  const lines = body.trimEnd().split(/\r\n?|\n/);
   const tags = lines.pop().trim().split(/\s+/);
   if (!lines.join('').trim() || tags.length > 3 || tags.some(t => !/^#[\p{L}\p{N}_-]+$/u.test(t)) ||
       new Set(tags.map(t => t.toLowerCase())).size !== tags.length) {
     throw new Error('配文末行应另列 1–3 个不重复的 #标签，前面需要正文。');
   }
-  if (/^[ \t]*#\s|<[^>]+>|!?\[[^\]]*]\([^)]+\)/m.test(body)) throw new Error('请使用纯文本配文。');
+  if (/<(?:\/?[a-z][\w:-]*(?:\s[^<>]*)?\/?|https?:\/\/[^<>]+)>|<!--|<!doctype\b|\]\s*[(\[]/i.test(body)) {
+    throw new Error('请使用纯文本配文，不能含 HTML 或 Markdown 链接。');
+  }
+  let prompt = false;
+  let hasText = false;
+  for (const line of lines) {
+    if (line === '```') {
+      if (prompt && !hasText) throw new Error('提示词围栏内需要纯文本。');
+      prompt = !prompt;
+      hasText = false;
+      continue;
+    }
+    if (line.trim()) hasText = true;
+    if (/^\s*(?:#{1,6}(?:\s|$)|>|[-+*]\s|[=-]{2,}\s*$|~~~|\|)/.test(line) ||
+        /`|\*\*|__|~~|\*[^*\s][^*]*\*|^\s*\[[^\]]+\]:/.test(line) ||
+        /^\s*:?-+:?\s*\|/.test(line)) {
+      throw new Error('请使用纯文本配文，只有提示词可用成对独占一行的三个反引号。');
+    }
+  }
+  if (prompt) throw new Error('提示词围栏必须成对出现。');
 }
 
 function formatError() {
@@ -37,16 +60,29 @@ function matches(actual, expected, label) {
   if (actual !== expected) throw new Error('图序记录与当前' + label + '不符，请核对原件。');
 }
 
-function checkInventory(bytes, root, source, copy, report) {
+function readInventory(root, source, allowImagesOnly = false) {
+  contentPath(root, safeText(source));
+  const file = contentPath(root, path.posix.join(path.posix.dirname(source), 'image-order.json'));
+  if (!fs.existsSync(file)) return {};
+  const inventoryBytes = readLimited(file, 65536);
   let input;
-  try { input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
+  try { input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(inventoryBytes)); }
   catch { formatError(); }
+  const imagesOnly = Array.isArray(input?.images) && Object.keys(input).length === 1;
+  if (imagesOnly) {
+    for (const row of input.images) checkKeys(row, ['id', 'file', 'width', 'height', 'sha256', 'alt']);
+    if (!allowImagesOnly) throw new Error('旧图序的配文未绑定，不可发布。只能省略 --output 和 --alt 只读核对原图。');
+  }
+  return { input, inventoryBytes, imagesOnly };
+}
+
+function checkInventory({ input, imagesOnly }, root, source, copy, report) {
   const current = input?.schemaVersion !== undefined;
   if (current) {
     checkKeys(input, ['schemaVersion', 'copySha256', 'images']);
     if (input.schemaVersion !== 1) formatError();
     matches(input.copySha256, report.copySha256, '配文散列');
-  } else {
+  } else if (!imagesOnly) {
     checkKeys(input, ['title', 'copy', 'images'], ['cards']);
     matches(input.title, copy.title, '标题');
     checkKeys(input.copy, ['file', 'sha256']);
@@ -87,7 +123,19 @@ function checkInventory(bytes, root, source, copy, report) {
 }
 
 export function photoSet(root, source, copy, accepted, warnings) {
-  if (accepted) checkCaption(copy.body);
+  return collect(root, source, copy, accepted, warnings, readInventory(root, source));
+}
+
+export function packagePhotoSet(root, source, warnings, readOnly) {
+  const inventory = readInventory(root, source, readOnly);
+  // Even without a copy binding, validate the source path, text and size.
+  const copy = readCopy(root, source, !inventory.imagesOnly, warnings, { finalSource: false });
+  return { copy, ...collect(root, source, copy, true, warnings, inventory) };
+}
+
+function collect(root, source, copy, accepted, warnings, inventory) {
+  const { inventoryBytes, imagesOnly } = inventory;
+  if (accepted && !imagesOnly) checkCaption(copy.body);
   const dir = path.dirname(contentPath(root, source));
   const names = fs.readdirSync(dir).filter(name => /^P?\d+.*\.(?:png|jpe?g|gif|webp|svg|avif|heic)$/i.test(name));
   const extra = names.find(name => !/\.(?:png|jpe?g|gif)$/i.test(name));
@@ -95,8 +143,7 @@ export function photoSet(root, source, copy, accepted, warnings) {
     const ext = path.extname(extra).toUpperCase();
     throw new Error('图组中有编号的 ' + ext + ' 文件，请把源图移入 source/，只保留 PNG、JPEG 或多帧 GIF 成图。');
   }
-  const inventory = contentPath(root, path.posix.join(path.posix.dirname(source), 'image-order.json'));
-  if (!names.length && !accepted && !fs.existsSync(inventory)) {
+  if (!names.length && !accepted && !inventoryBytes) {
     warnings.push('未找到编号图，请在配文旁准备 01.png 等图片。');
     return { images: [] };
   }
@@ -119,17 +166,14 @@ export function photoSet(root, source, copy, accepted, warnings) {
     images.push(image);
   }
   const report = {
-    schemaVersion: 1,
-    copySha256: sha256(copy.bytes),
+    ...(imagesOnly ? { copyBound: false } : { schemaVersion: 1, copySha256: sha256(copy.bytes) }),
     images: images.map((image, index) => ({
       order: index + 1, file: path.posix.basename(image.source), width: image.width,
       height: image.height, frames: image.frames ?? 1, sha256: image.sha256
     }))
   };
-  let inventoryBytes;
-  if (fs.existsSync(inventory)) {
-    inventoryBytes = readLimited(inventory, 65536);
-    checkInventory(inventoryBytes, root, source, copy, report);
+  if (inventoryBytes) {
+    checkInventory(inventory, root, source, copy, report);
     for (const [index, row] of report.images.entries()) {
       if (row.alt !== undefined) images[index].alt = row.alt;
     }

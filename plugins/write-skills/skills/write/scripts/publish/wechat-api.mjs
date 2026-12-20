@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { readAnimatedGif } from '../lib/animated-gif.mjs';
 import { sha256 } from '../lib/paths.mjs';
 import { sensitive } from '../lib/text.mjs';
+import { validAuthor } from '../preview/inputs.mjs';
+import { checkCaption } from '../photos/photos.mjs';
 
 // Only local, fixed diagnostics can cross the command boundary.
 export class DraftError extends Error {}
@@ -119,33 +121,45 @@ export async function getDraft(client, target, kind) {
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function validateCrops(crops) {
-  if (crops === undefined) return;
+function validatedCrops(crops) {
   const invalid = '草稿封面裁切信息无效。';
   requireThat(Array.isArray(crops), invalid);
   const ratios = new Set();
   for (const crop of crops) {
-    requireThat(isObject(crop) && ['2.35_1', '1_1'].includes(crop.ratio) && !ratios.has(crop.ratio), invalid);
+    requireThat(isObject(crop) && Object.keys(crop).length === 5 && !ratios.has(crop.ratio), invalid);
     ratios.add(crop.ratio);
-    const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map(key => {
+    const coordinates = ['x1', 'y1', 'x2', 'y2'];
+    if (crop.ratio === '16_9') {
+      requireThat(coordinates.every(key => crop[key] === 0 || crop[key] === '0'), invalid);
+      continue;
+    }
+    requireThat(['2.35_1', '1_1'].includes(crop.ratio), invalid);
+    const [x1, y1, x2, y2] = coordinates.map(key => {
       const value = crop[key];
       requireThat(typeof value === 'string' && value.trim() && Number(value) >= 0 && Number(value) <= 1, invalid);
       return Number(value);
     });
     requireThat(x1 < x2 && y1 < y2, invalid);
   }
+  return crops.filter(crop => crop.ratio !== '16_9');
 }
 
 function preserved(item) {
   const { need_open_comment: open, only_fans_can_comment: fans } = item;
-  requireThat([0, 1].includes(open) && [0, 1].includes(fans), '无法核对草稿的评论设置。');
+  requireThat([0, 1].includes(open) && [0, 1].includes(fans) && fans <= open, '无法核对草稿的评论设置。');
   const keep = { need_open_comment: open, only_fans_can_comment: fans };
   for (const key of ['cover_info', 'product_info']) {
     if (item[key] == null) continue;
     requireThat(isObject(item[key]), '草稿的封面或商品信息格式无效。');
     if (Object.keys(item[key]).length) keep[key] = item[key];
   }
-  if (item.article_type !== 'newspic') validateCrops(keep.cover_info?.crop_percent_list);
+  if (keep.cover_info?.crop_percent_list !== undefined) {
+    const { crop_percent_list, ...other } = keep.cover_info;
+    const crops = validatedCrops(crop_percent_list);
+    if (crops.length) keep.cover_info = { ...keep.cover_info, crop_percent_list: crops };
+    else if (Object.keys(other).length) keep.cover_info = other;
+    else delete keep.cover_info;
+  }
   const source = item.content_source_url;
   if (source !== undefined && source !== '') {
     const invalid = '草稿来源链接须为空或有效的 HTTP(S) 地址。';
@@ -157,8 +171,18 @@ function preserved(item) {
   return keep;
 }
 
-export function baseline(item) {
-  compareFields(item);
+export function baseline(item, { assets, authorMode }) {
+  const { hasCoverInfo } = compareFields(item);
+  const photos = item.article_type === 'newspic';
+  if (hasCoverInfo) {
+    const cover = photos ? assets[0] : assets.at(-1);
+    const original = photos ? item.image_info.image_list[0].image_media_id : item.thumb_media_id;
+    requireThat(cover?.route === 'reuse' && cover.mediaId === original,
+      '不能将已有裁切或封面设置套到新图。请核对原图和复用回执。');
+  }
+  if (!photos && authorMode === 'preserve') {
+    requireThat(validAuthor(item.author ?? ''), '原署名无法直接沿用，请核实是否要更换或清空。');
+  }
   requireThat(typeof item.content === 'string' && item.content.length);
   // Retain no remote HTML, links or metadata in the plan. Include formatting in the drift check.
   return { title: displayTitle(item.title), sha256: digest(item) };
@@ -166,17 +190,20 @@ export function baseline(item) {
 
 export function restoreArticle(item, cover) {
   requireThat([undefined, null, ''].includes(item.thumb_media_id), '草稿已有封面，禁止覆盖。');
-  const { title, content, author = '', digest } = item;
+  const { title, content, digest } = item;
   requireThat(typeof content === 'string' && content.length > 0 && content.length < 20000 &&
     Buffer.byteLength(content) < 1024 * 1024 && !/<(?:script|iframe|object|embed|video)\b/i.test(content),
     '无法安全保留现有正文，请只读核对。');
-  return { article_type: 'news', title, content, ...preserved(item), author, digest, thumb_media_id: mediaId(cover) };
+  return { article_type: 'news', title, content, ...preserved(item), author: item.author ?? '', digest, thumb_media_id: mediaId(cover) };
 }
 
-export function draftBody(preview, uploads, previous) {
-  const keep = previous ? preserved(previous) : { need_open_comment: 0, only_fans_can_comment: 0 };
+export function draftBody(preview, uploads, previous, { comments = 'off', authorMode }) {
+  const keep = previous ? preserved(previous) : {
+    need_open_comment: Number(comments === 'all' || comments === 'fans'), only_fans_can_comment: Number(comments === 'fans'),
+  };
   const title = preview.title;
   if (preview.kind === 'photos') {
+    checkCaption(preview.caption);
     const image_list = uploads.map(image => ({ image_media_id: mediaId(image.mediaId) }));
     return { article_type: 'newspic', title, content: preview.caption, ...keep, image_info: { image_list } };
   }
@@ -189,7 +216,8 @@ export function draftBody(preview, uploads, previous) {
   requireThat(index === preview.assets.length && content.length < 20000 &&
     Buffer.byteLength(content) < 1024 * 1024 && !/<(?:script|iframe|object|embed)\b/i.test(content),
   '最终正文或图片不符合草稿要求。');
-  return { article_type: 'news', title, content, ...keep, author: preview.author, digest: preview.summary,
+  const author = (authorMode === 'preserve' ? previous.author : preview.author) ?? '';
+  return { article_type: 'news', title, content, ...keep, author, digest: preview.summary,
     thumb_media_id: mediaId(uploads.at(-1).mediaId) };
 }
 
@@ -219,6 +247,7 @@ export function compareFields(item) {
     fields.images = images.map(row => mediaId(row.image_media_id));
   } else {
     fields.author = item.author ?? '';
+    requireThat(!sensitive(fields.author), '无法核对草稿署名。');
     fields.digest = item.digest;
     fields.cover = mediaId(item.thumb_media_id);
     fields.text = articleText(item.content, urls);
@@ -228,7 +257,7 @@ export function compareFields(item) {
       body.replace(/<br\b[^>]*>/gi, '\n').replace(/<[^>]*>/g, '').replaceAll('\r\n', '\n').replace(/&nbsp;|\u00a0/g, ' '));
     if (code.length) fields.code = code;
   }
-  return { sha256: digest(fields), urls };
+  return { sha256: digest(fields), urls, hasCoverInfo: Boolean(fields.cover_info) };
 }
 
 export async function readBack(client, target, kind, expected, assets, bodySha256) {

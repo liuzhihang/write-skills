@@ -6,6 +6,12 @@ import { readAnimatedGif } from '../lib/animated-gif.mjs';
 import { safeText } from '../lib/text.mjs';
 
 export const MiB = 1024 * 1024;
+
+export function validAuthor(author) {
+  return safeText(author).trim() === author && !/[\r\n]|<[^>]*>/.test(author) &&
+    Array.from(author).length <= 32;
+}
+
 export function readLimited(file, limit) {
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit) throw new Error('文件类型或大小不符合要求。');

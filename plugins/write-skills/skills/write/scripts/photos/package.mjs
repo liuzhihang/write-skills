@@ -3,8 +3,8 @@ import path from 'node:path';
 import { runTool, ServiceError } from '../lib/services.mjs';
 import { parseArgs } from 'node:util';
 import { isMain, projectRoot, projectPath, writeNew, json } from '../lib/paths.mjs';
-import { contentPath, readCopy } from '../preview/inputs.mjs';
-import { checkAlt, photoSet } from './photos.mjs';
+import { contentPath } from '../preview/inputs.mjs';
+import { checkAlt, packagePhotoSet } from './photos.mjs';
 
 function decode({ type, bytes, width, height, frames }, page) {
   const format = { 'image/gif': 'gif', 'image/png': 'png_pipe', 'image/jpeg': 'jpeg_pipe' }[type];
@@ -31,9 +31,7 @@ function decode({ type, bytes, width, height, frames }, page) {
 export function packagePhotos(dir, { source, output, alt }) {
   const root = projectRoot(dir);
   const warnings = [];
-  // Packaging checks final copy syntax before the draft is promoted to works/.
-  const copy = readCopy(root, source, true, warnings, { finalSource: false });
-  const { images, report } = photoSet(root, source, copy, true, warnings);
+  const { copy, images, report } = packagePhotoSet(root, source, warnings, output === undefined && alt === undefined);
   if (alt !== undefined) {
     if (!Array.isArray(alt) || alt.length !== images.length) throw new Error('请按图序为每张图片提供一条 --alt。');
     for (const [i, row] of report.images.entries()) {
@@ -44,13 +42,14 @@ export function packagePhotos(dir, { source, output, alt }) {
       row.alt = description;
     }
   }
-  const files = new Map([['post.md', copy.bytes]]);
-  for (const [index, image] of images.entries()) {
-    decode(image, index + 1);
-    const file = path.posix.basename(image.source);
-    files.set(file, image.bytes);
+  for (const [index, image] of images.entries()) decode(image, index + 1);
+  if (report.copyBound === false) {
+    return { ...report, imagesMatched: true, publishable: false, message: '图片匹配，配文未绑定，不可发布。',
+      ...(warnings.length ? { warnings } : {}) };
   }
   if (output !== undefined) {
+    const files = new Map([['post.md', copy.bytes]]);
+    for (const image of images) files.set(path.posix.basename(image.source), image.bytes);
     const folder = contentPath(root, output);
     if (fs.existsSync(folder)) throw new Error('目标目录已存在，请另选新目录。');
     const inventory = Buffer.from(json(report));

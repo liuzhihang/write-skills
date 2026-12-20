@@ -6,7 +6,7 @@ import { DraftError, publications, queryPage, requireThat } from './wechat-api.m
 
 const commands = {
   list: ['service-fingerprint', 'title', 'date', 'offset', 'count'],
-  prepare: ['service-fingerprint', 'action', 'target', 'manifest', 'recover-gif', 'reuse-from', 'restore-cover'],
+  prepare: ['service-fingerprint', 'action', 'target', 'manifest', 'comments', 'clear-author', 'recover-gif', 'reuse-from', 'restore-cover'],
   execute: ['action', 'target', 'confirm-plan-sha256', 'authorize-draft', 'metadata-reviewed'],
   check: ['plan-sha256', 'target'],
 };
@@ -14,7 +14,7 @@ const commands = {
 async function main([command, ...args]) {
   requireThat(Object.hasOwn(commands, command), '请选择 list、prepare、execute 或 check。');
   const keys = ['project-root', 'account', ...commands[command]];
-  const options = Object.fromEntries(keys.map(key => [key, { type: ['authorize-draft', 'metadata-reviewed'].includes(key) ? 'boolean' : 'string' }]));
+  const options = Object.fromEntries(keys.map(key => [key, { type: ['authorize-draft', 'metadata-reviewed', 'clear-author'].includes(key) ? 'boolean' : 'string' }]));
   const { values, tokens } = parseArgs({ args, options, tokens: true });
   requireThat(tokens.length === Object.keys(values).length && values.account && values['project-root'],
     '请明确项目和账号，每个参数只能使用一次。');

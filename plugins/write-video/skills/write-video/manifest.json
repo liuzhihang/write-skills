@@ -1,9 +1,9 @@
 {
   "source": "write-video/skills/write-video",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "files": {
     "LICENSE": "2e2e8b6d57adf8ad49859ff6f177ecbbb29a7a09d3584203d3f2302f87366bbf",
-    "SKILL.md": "518e2e7b585a0ceb510d1c81baf5c2bf13e00304346e308dda50c2eb99e800eb",
+    "SKILL.md": "926a74286470b036533f02c72175bdfaf47b927a385ae5dd49d28b18a59be930",
     "assets/index.jsx": "7e5411f204d4009f2ff4dcd958a541e5e94f2d0701cc7d084d373a9b3c50024c",
     "assets/privacy-patterns.json": "d0a7d7cafa7c4d2dede5024aa9eb52243b5eaf7306b7e81eec9050a86353bac0",
     "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff",

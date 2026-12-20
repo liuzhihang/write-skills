@@ -7,14 +7,14 @@ import { deflateSync, crc32 } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
+import fs, {
   appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync,
 } from 'node:fs';
 
 import { createPreview } from '../plugins/write-skills/skills/write/scripts/preview/preview.mjs';
 import { inspectService } from '../plugins/write-skills/skills/write/scripts/lib/services.mjs';
 import { prepare, execute, check } from '../plugins/write-skills/skills/write/scripts/publish/drafts.mjs';
-import { publications, uploaded, compareFields, readBack } from '../plugins/write-skills/skills/write/scripts/publish/wechat-api.mjs';
+import { publications, uploaded, compareFields, baseline, readBack } from '../plugins/write-skills/skills/write/scripts/publish/wechat-api.mjs';
 
 const command = fileURLToPath(new URL('../plugins/write-skills/skills/write/scripts/publish/wechat.mjs', import.meta.url));
 const run = promisify(execFile);
@@ -154,10 +154,10 @@ function fixture(t, kind, animated = false) {
     write(dir + '/02.png', png(100));
     write(dir + '/03.png', png(200));
   }
-  function preview(title = '相册', tag = '#相册') {
+  function preview(title = '相册', tag = '#相册', extra = {}) {
     write(source, '# ' + title + '\n\n' + '我试了一次相册恢复，又对比了照片数量和拍摄日期。'.repeat(6) +
       (article ? '\n\n![相册](' + image + ')' : '\n\n' + tag));
-    return createPreview(root, options).manifest;
+    return createPreview(root, { ...options, ...extra }).manifest;
   }
   const manifest = preview();
   const add = { action: 'add', account, manifest, 'service-fingerprint': inspectService(root, 'wechat').fingerprint };
@@ -310,6 +310,78 @@ test('lost response is read-only recoverable, rejected upload is distinct and di
   assert.doesNotMatch(receipt(rejected), /PRIVATE_DIAGNOSTIC/);
 });
 
+for (const confirmed of [false, true]) {
+  test('回执保存失败时保留首次错误和草稿新建状态，' + (confirmed ? '回读不符' : '响应丢失'), async t => {
+    const { root, state, add, exec, receipt } = fixture(t, 'photos');
+    const plan = await prepare(root, add);
+    state.lost = !confirmed;
+    state.reverse = confirmed;
+    state.onRequest = route => {
+      if (route === (confirmed ? 'draft/get' : 'draft/add')) {
+        mkdirSync(join(root, '.write/publishing/receipts/' + plan.planSha256 + '.json.write-lock'));
+      }
+    };
+    await assert.rejects(exec(plan), error => {
+      assert.match(error.message, confirmed ? /回读/ : /请求结果不明/);
+      assert.match(error.message, /回执未能保存/);
+      assert.match(error.message, confirmed ? /已确认新建/ : /未确认新建/);
+      assert.doesNotMatch(error.message, /PRIVATE_DIAGNOSTIC|write-lock/);
+      return true;
+    });
+    const before = receipt(plan);
+    assert.equal(JSON.parse(before).operations.at(-1).status, confirmed ? 'succeeded' : 'pending');
+    await assert.rejects(exec(plan), /禁止重放/);
+    assert.equal(receipt(plan), before);
+    assert.equal(state.writes.filter(route => route === 'draft/add').length, 1);
+  });
+}
+
+for (const phase of ['writing', 'acknowledged', 'verified']) {
+  test('草稿回执写盘中断，保留最后可信状态 ' + phase, async t => {
+    const { root, state, add, exec, receipt } = fixture(t, 'article');
+    const plan = await prepare(root, add);
+    const path = join(root, '.write/publishing/receipts/' + plan.planSha256 + '.json');
+    const rename = fs.renameSync;
+    let failed = false;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      if (!failed && to === path) {
+        const data = JSON.parse(readFileSync(from, 'utf8'));
+        if (data.state === phase && data.operations.at(-1)?.route === 'draft/add') {
+          failed = true;
+          throw new Error('PRIVATE_DIAGNOSTIC');
+        }
+      }
+      return rename(from, to);
+    });
+    const messages = { writing: /请求未发送/, acknowledged: /已确认新建/, verified: /回读一致/ };
+    await assert.rejects(exec(plan), error => {
+      assert.match(error.message, messages[phase]);
+      assert.doesNotMatch(error.message, /PRIVATE_DIAGNOSTIC/);
+      return true;
+    });
+    assert.ok(failed);
+    const saved = JSON.parse(receipt(plan));
+    assert.equal(saved.operations.some(op => op.route === 'draft/add'), phase !== 'writing');
+    if (phase === 'verified') assert.equal(saved.state, 'acknowledged');
+    await assert.rejects(exec(plan), /禁止重放/);
+    assert.equal(state.writes.filter(route => route === 'draft/add').length, phase === 'writing' ? 0 : 1);
+  });
+}
+
+test('上传被拒且停止回执未能保存时仍报告微信错误码', async t => {
+  const { root, state, add, exec } = fixture(t, 'photos');
+  const plan = await prepare(root, add);
+  state.deny = true;
+  state.onRequest = route => {
+    if (route === 'material/add_material') {
+      mkdirSync(join(root, '.write/publishing/receipts/' + plan.planSha256 + '.json.write-lock'));
+    }
+  };
+  await assert.rejects(exec(plan), /微信接口错误码 123.*回执未能保存.*未确认新建/);
+  await assert.rejects(exec(plan), /禁止重放/);
+  assert.deepEqual(state.writes, ['material/add_material']);
+});
+
 test('GIF recovery verifies a single earlier upload without uploading it again', async t => {
   const { root, state, exec, add } = fixture(t, 'article', true);
   state.cdnDown = true;
@@ -350,7 +422,8 @@ test('two processes executing one plan produce only one set of external writes',
   const { home, root, add } = fixture(t, 'article');
   const cli = wechatCLI(home, root);
   const plan = JSON.parse((await cli('prepare', '--action', 'add', '--manifest', add.manifest,
-    '--service-fingerprint', add['service-fingerprint'])).stdout);
+    '--service-fingerprint', add['service-fingerprint'], '--comments', 'fans')).stdout);
+  assert.equal(plan.comments, 'fans');
   const launch = () => cli('execute', '--action', 'add', '--confirm-plan-sha256', plan.planSha256, '--authorize-draft');
   const results = await Promise.allSettled([launch(), launch()]);
   const accepted = results.filter(r => r.status === 'fulfilled');
@@ -375,6 +448,33 @@ test('publication search reads one explicit page and omits private fields', asyn
   assert.equal(calls.length, 1);
 });
 
+test('发表分页按组计数，缺失的删除和更新时间保留未知状态', async () => {
+  const page = await publications({ account, request: async () => ({
+    total_count: 27, item_count: 2, item: [
+      { update_time: 1780000000, content: { news_item: [{ title: '头条', is_deleted: false }, { title: '次条', is_deleted: 1 }] } },
+      { content: { news_item: [{ title: '历史文章' }] } },
+    ],
+  }) }, { offset: '20', count: '2' });
+  assert.deepEqual(page, { account, offset: 20, size: 2, total: 27, articles: [
+    { title: '头条', updatedAt: 1780000000, deleted: false },
+    { title: '次条', updatedAt: 1780000000, deleted: true },
+    { title: '历史文章', updatedAt: null, deleted: null },
+  ] });
+  await assert.rejects(publications({ request: async () => ({ total_count: 1, item_count: 1, item: [] }) }, {}));
+});
+
+test('按日查询区分延迟、没有文章和请求被拒绝', async () => {
+  const date = '2026-11-01';
+  for (const [is_delay, titles] of [['false', ['头条', '次条']], [false, []], [true, []]]) {
+    const list = titles.map(title => ({ title, ref_date: date }));
+    const result = await publications({ account, publishedOn: async () => ({ is_delay, list }) }, { date });
+    assert.deepEqual(result, { account, date, delayed: is_delay === true, articles: titles.map(title => ({ title, publishedOn: date })) });
+  }
+  const denied = new Error('权限不足');
+  await assert.rejects(publications({ publishedOn() { throw denied; } }, { date }), error => error === denied);
+  await assert.rejects(publications({ publishedOn: async () => ({ is_delay: 'unknown', list: [] }) }, { date }));
+});
+
 test('body image identity survives CDN size changes but not host, path or position changes', () => {
   const base = 'https://mmbiz.qpic.cn/media/content/';
   const cover = id();
@@ -393,6 +493,139 @@ function existingArticle() {
   return { article_type: 'news', title: '原题', content: '<p>旧稿</p>', author: '作者', digest: '摘要',
     thumb_media_id: id(), need_open_comment: 0, only_fans_can_comment: 0 };
 }
+
+for (const kind of ['article', 'photos']) {
+  test(kind + ' 新建评论设置写进计划，更新只能沿用', async t => {
+    const { root, state, add, exec } = fixture(t, kind);
+    await assert.rejects(prepare(root, { ...add, comments: 'other' }), /评论/);
+    await assert.rejects(prepare(root, { ...add, 'clear-author': true }), /署名/);
+    assert.deepEqual(state.calls, []);
+    for (const [comments, open, fans] of [[undefined, 0, 0], ['off', 0, 0], ['all', 1, 0], ['fans', 1, 1]]) {
+      const plan = await prepare(root, { ...add, comments });
+      assert.equal(plan.comments, comments ?? 'off');
+      assert.equal(JSON.parse(readFileSync(join(root, plan.plan))).comments, plan.comments);
+      await exec(plan);
+      assert.deepEqual([state.remote.need_open_comment, state.remote.only_fans_can_comment], [open, fans]);
+    }
+    const update = { ...add, action: 'update', target: state.target };
+    await assert.rejects(prepare(root, { ...update, comments: 'off' }), /评论/);
+    if (kind === 'photos') await assert.rejects(prepare(root, { ...update, 'clear-author': true }), /署名/);
+    await exec(await prepare(root, update));
+    assert.equal(state.remote.only_fans_can_comment, 1);
+    state.remote.need_open_comment = 0;
+    await assert.rejects(prepare(root, update), /评论/);
+  });
+}
+
+test('文章更新区分保留、改写和清空署名，旧署名不进入计划', async t => {
+  const { root, state, add, preview, exec } = fixture(t, 'article');
+  state.remote = { ...existingArticle(), author: '原署名' };
+  const options = { ...add, action: 'update', target: state.target };
+  await assert.rejects(prepare(root, { ...options, 'clear-author': true }), /署名/);
+  for (const author of [' ', ' 作者', '作者 ', '作者\n名字']) {
+    assert.throws(() => preview('新题', '', { author }), /署名/);
+  }
+  assert.deepEqual(state.calls, []);
+  for (const [mode, author, expected] of [['preserve', '', '原署名'], ['set', '新署名', '新署名'], ['clear', '', '']]) {
+    const manifest = preview('改题' + mode, '', { author });
+    const plan = await prepare(root, { ...options, manifest, 'clear-author': mode === 'clear' });
+    assert.equal(plan.authorMode, mode);
+    const bytes = readFileSync(join(root, plan.plan), 'utf8');
+    assert.equal(JSON.parse(bytes).authorMode, mode);
+    assert.ok(!bytes.includes('原署名'));
+    await exec(plan);
+    assert.equal(state.remote.author, expected);
+  }
+});
+
+test('异常旧署名不能静默沿用，明确更换或清空时允许修复普通空白', async t => {
+  const { root, state, add, exec, preview } = fixture(t, 'article');
+  const update = { ...add, action: 'update', target: state.target };
+  state.remote = { ...existingArticle(), author: ' 旧署名 ' };
+  const manifest = preview('新题', '', { author: '' });
+  await assert.rejects(prepare(root, { ...update, manifest }), /署名/);
+  assert.deepEqual(state.writes, []);
+  await exec(await prepare(root, { ...update, manifest, 'clear-author': true }));
+  assert.equal(state.remote.author, '');
+  state.remote.author = ' ';
+  await exec(await prepare(root, { ...update, manifest: preview('改题', '', { author: '已确认' }) }));
+  assert.equal(state.remote.author, '已确认');
+});
+
+test('署名、评论决策被改动不能领取计划，回读也须完整匹配', async t => {
+  const { root, state, add, exec, write, receipt } = fixture(t, 'article');
+  state.remote = existingArticle();
+  for (const [options, changed] of [[add, { comments: 'fans' }],
+    [{ ...add, target: state.target, action: 'update' }, { authorMode: 'clear' }]]) {
+    const plan = await prepare(root, options);
+    const data = JSON.parse(readFileSync(join(root, plan.plan)));
+    write(plan.plan, JSON.stringify({ ...data, ...changed }, null, 2) + '\n');
+    await assert.rejects(exec(plan), /散列/);
+  }
+  assert.deepEqual(state.writes, []);
+  for (const field of ['author', 'need_open_comment']) {
+    const plan = await prepare(root, add);
+    state.onRequest = route => {
+      if (route === 'draft/get') state.remote[field] = field === 'author' ? '其他' : 1;
+    };
+    await assert.rejects(exec(plan), /回读/);
+    assert.equal(JSON.parse(receipt(plan)).state, 'stopped');
+    await assert.rejects(exec(plan), /禁止重放/);
+  }
+});
+
+test('封面只剔除明确的 16_9 全零占位，真实裁切禁止套到新图', async t => {
+  const { root, state, add, exec } = fixture(t, 'article');
+  const options = { ...add, action: 'update', target: state.target };
+  const zero = { ratio: '16_9', x1: 0, y1: '0', x2: 0, y2: '0' };
+  const crop = { ratio: '1_1', x1: '0', y1: '0', x2: '1', y2: '1' };
+  const original = existingArticle();
+  const withCrops = (...crops) => ({ ...original, cover_info: { crop_percent_list: crops } });
+  for (const bad of [[zero, zero], [{ ...zero, x2: '1' }], [{ ...zero, x1: false }],
+    [{ ...zero, source: 'unknown' }], [{ ...zero, ratio: '1_1' }], [{ ...zero, y1: undefined }], [zero, crop]]) {
+    state.remote = withCrops(...bad);
+    await assert.rejects(prepare(root, options), /裁切/);
+  }
+  const sameCover = { route: 'reuse', mediaId: original.thumb_media_id };
+  assert.equal(baseline(withCrops(zero, crop), { assets: [sameCover] }).title, original.title);
+  assert.throws(() => baseline(withCrops(crop), { assets: [{ ...sameCover, mediaId: id() }] }), /裁切/);
+  assert.equal(compareFields(withCrops(zero, crop)).sha256, compareFields(withCrops(crop)).sha256);
+  assert.notEqual(compareFields(withCrops(zero, crop)).sha256, compareFields(original).sha256);
+  state.remote = { ...original, cover_info: { unknown: 'old' } };
+  await assert.rejects(prepare(root, options), /裁切/);
+  state.remote = withCrops(zero);
+  const plan = await prepare(root, options);
+  state.remote = withCrops(crop);
+  await assert.rejects(exec(plan), /裁切|基线/);
+  assert.deepEqual(state.writes, []);
+  state.remote = withCrops(zero);
+  await exec(plan);
+  assert.equal(state.remote.cover_info, undefined);
+  assert.equal(compareFields({ ...state.remote, cover_info: withCrops(zero).cover_info }).sha256, compareFields(state.remote).sha256);
+});
+
+test('贴图更新也必须核对首图和旧裁切，异常时不得上传', async t => {
+  const { root, state, add, exec } = fixture(t, 'photos');
+  await exec(await prepare(root, add));
+  const previous = state.remote;
+  state.writes.length = 0;
+  const options = { ...add, action: 'update', target: state.target };
+  const crop = { ratio: '1_1', x1: '0', y1: '0', x2: '1', y2: '1' };
+  const zero = { ratio: '16_9', x1: '0', y1: 0, x2: 0, y2: '0' };
+  const withCrop = c => ({ ...previous, cover_info: { crop_percent_list: [c] } });
+  for (const c of [crop, { ...zero, x2: '0.8' }, { ...crop, extra: 'unsupported' }]) {
+    state.remote = withCrop(c);
+    await assert.rejects(prepare(root, options), /裁切/);
+  }
+  const reuse = previous.image_info.image_list.map(row => ({ route: 'reuse', mediaId: row.image_media_id }));
+  assert.equal(baseline(withCrop(crop), { assets: reuse }).title, previous.title);
+  assert.throws(() => baseline(withCrop(crop), { assets: [...reuse].reverse() }), /裁切/);
+  assert.deepEqual(state.writes, []);
+  state.remote = withCrop(zero);
+  const plan = await prepare(root, options);
+  await exec(plan);
+  assert.equal(state.remote.cover_info, undefined);
+});
 
 test('local drift during final draft/get blocks the update after successful uploads', async t => {
   const { root, state, add, exec, source, receipt } = fixture(t, 'article');
@@ -422,6 +655,7 @@ test('invalid inherited source, cover and product metadata fail during baseline 
   const options = { ...add, action: 'update', target: state.target };
   const crop = { ratio: '1_1', x1: '0', y1: '0', x2: '1', y2: '1' };
   for (const bad of [
+    { author: {} }, { author: 'password=private' },
     { content_source_url: 'javascript:alert(1)' }, { content_source_url: 'https://' }, { content_source_url: 5 },
     { cover_info: 'cover' }, { cover_info: [] }, { product_info: [] }, { product_info: 7 },
     { cover_info: { crop_percent_list: {} } }, { cover_info: { crop_percent_list: [crop, crop] } },
@@ -433,7 +667,7 @@ test('invalid inherited source, cover and product metadata fail during baseline 
   }
   state.remote = { ...existingArticle(), content_source_url: 'https://example.org/source',
     cover_info: { crop_percent_list: [crop] }, product_info: {} };
-  assert.equal((await prepare(root, options)).action, 'update');
+  await assert.rejects(prepare(root, options), /裁切/);
   assert.deepEqual(state.writes, []);
 });
 
@@ -626,6 +860,7 @@ test('仅恢复缺失的独立封面，保留服务端原始正文，拒绝冲�
   const saved = receipt(first);
   const cover = state.remote.thumb_media_id;
   const options = { ...add, action: 'update', target: state.target, 'restore-cover': first.planSha256 };
+  await assert.rejects(prepare(root, { ...options, 'clear-author': true }), /署名/);
   state.writes.length = 0;
   state.remote.thumb_media_id = id();
   await assert.rejects(prepare(root, options), /已有封面/);

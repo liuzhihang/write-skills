@@ -9,7 +9,7 @@ import { normalizeArticleDigest } from '../lib/article-digest.mjs';
 import { parseSettings } from '../lib/settings.mjs';
 import { resolveStyle, resolveTheme } from '../lib/styles.mjs';
 import { photoSet } from '../photos/photos.mjs';
-import { readImage, readCopy, readLimited, MiB } from './inputs.mjs';
+import { readImage, readCopy, readLimited, MiB, validAuthor } from './inputs.mjs';
 import { article, escape, page, picture } from './render.mjs';
 import { validateTheme } from './theme.mjs';
 
@@ -42,14 +42,14 @@ function compose(root, { kind, source, summary = '', author = '', cover = '', ac
   if (!['article', 'photos'].includes(kind) || typeof accepted !== 'boolean') throw new Error('请指定 article 或 photos。');
   if (kind === 'photos' && (summary || cover)) throw new Error('贴图使用配文和第一张图片，请去掉文章摘要与独立封面。');
   if (kind === 'photos' && accepted && author) throw new Error('贴图不单列署名，请将署名写在配文中。');
-  if (/[\r\n]/.test(safeText(author)) || Array.from(author).length > 32) throw new Error('署名应为 32 字内的单行文本。');
+  if (!validAuthor(author)) throw new Error('署名须为 32 字内的单行纯文本，不能有首尾空白。');
   if (kind === 'article' && accepted) {
     if (!cover || !summary) throw new Error('合格预览需要独立封面和显式摘要。');
     try { summary = normalizeArticleDigest(summary).text; }
     catch { throw new Error('摘要应为 1–120 字的单行纯文本。'); }
   }
   safeText(summary);
-  if (accepted && /<[^>]*>/.test(author + '\n' + summary)) throw new Error('署名和摘要须使用纯文本。');
+  if (accepted && /<[^>]*>/.test(summary)) throw new Error('摘要须使用纯文本。');
   safeText(cover);
   const warnings = [];
   const copy = readCopy(root, source, accepted, warnings);

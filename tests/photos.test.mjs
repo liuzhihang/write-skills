@@ -20,6 +20,7 @@ const gif = Buffer.from('47494638396103000400800000000000ffffff' +
   '21f904000a0000002c0000000001000100000202440100' + '21f904000a0000002c00000000010001000002024c0100' + '3b', 'hex');
 const source = 'works/photos/demo/post.md';
 const options = { kind: 'photos', source, accepted: true };
+const cli = fileURLToPath(new URL('../plugins/write-skills/skills/write/scripts/photos/package.mjs', import.meta.url));
 
 function hasDecoder() {
   try { return runTool('ffmpeg', ['-version']).status === 0; }
@@ -242,7 +243,6 @@ test('新作按 --alt 顺序生成唯一图序，已有说明冲突时保留原�
   }
   assert.ok(!fs.existsSync(path.join(root, output)));
   if (!hasDecoder()) return t.skip('本机缺少 ffmpeg，已核对输入约束。');
-  const cli = fileURLToPath(new URL('../plugins/write-skills/skills/write/scripts/photos/package.mjs', import.meta.url));
   const result = spawnSync(process.execPath, [cli, '--project-root', root, '--source', source,
     '--alt', alt[0], '--alt', alt[1], '--output', output], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
@@ -287,4 +287,118 @@ test('只改配文时沿用原图和说明，旧图序不能代替新图序', t 
   const preview = createPreview(root, { ...options, source: 'works/photos/revision/post.md' });
   assert.deepEqual(verifyPreview(root, preview.manifest).assets.map(image => image.alt), alt);
   assert.deepEqual(fs.readFileSync(path.join(root, 'works/photos/original/image-order.json')), oldIndex);
+});
+
+test('打包和合格预览共用纯文本配文与 UTF-16 预算，保留成对的提示词围栏', t => {
+  const { root, file, put } = setup(t);
+  const output = 'export/demo';
+  const pack = () => packagePhotos(root, { source, output });
+  const preview = () => createPreview(root, options);
+  const post = text => put('post.md', '# 备份\n\n' + text + '\n\n#相册');
+  for (const text of [
+    '## 小标题', '标题\n===', '<!-- 说明 -->', '<img src="photo.png"/>', '**重点**', '__重点__', '[资料](https://example.org)',
+    '[资料][1]\n[1]: https://example.org', '<b>标题</b>', '|项目|结果|\n|---|---|',
+    '项目 | 结果\n--- | ---', '`命令`', '```text\n提示词\n```', '```\n提示词',
+    '```\n**重点**\n```', '正文\n```\n```', '正文\n```\n提示词\n```\n```'
+  ]) {
+    post(text);
+    const before = fs.readFileSync(file('post.md'));
+    assert.throws(preview, /纯文本|提示词/, text);
+    assert.throws(pack, /纯文本|提示词/, text);
+    assert.deepEqual(fs.readFileSync(file('post.md')), before);
+  }
+  const boundary = '📷'.repeat(9997);
+  post(boundary + '图');
+  assert.throws(preview, /预算/);
+  assert.throws(pack, /预算/);
+  assert.ok(!fs.existsSync(path.join(root, output)));
+  assert.ok(!fs.existsSync(path.join(root, '.write')));
+  assert.equal(createPreview(root, { ...options, accepted: false }).eligible, false);
+  post(boundary);
+  assert.equal(verifyPreview(root, preview().manifest).caption.length, 19999);
+  const prompt = '试试这个提示词。\n```\n请按时间排列这几张照片。\n```';
+  post(prompt);
+  assert.equal(verifyPreview(root, preview().manifest).caption, prompt + '\n\n#相册');
+  if (hasDecoder()) assert.equal(pack().images.length, 2);
+});
+
+test('配文允许小于号和大于号组成的普通技术比较式', t => {
+  const { root, put } = setup(t);
+  const caption = '耗时 < 5s，准确率 > 99%。\n当 A<B，B>C 时继续检查。\n\n#相册';
+  put('post.md', '# 备份\n\n' + caption);
+  const result = createPreview(root, options);
+  assert.equal(verifyPreview(root, result.manifest).caption, caption);
+  if (hasDecoder()) assert.equal(packagePhotos(root, { source }).images.length, 2);
+});
+
+test('仅含图片的旧图序只读核对解码原图，不绑定配文或降级受损清单', t => {
+  const { root, file, put } = setup(t);
+  const output = 'export/demo';
+  const inspect = () => packagePhotos(root, { source });
+  const original = photoSet(root, source, readCopy(root, source, true), true, []).report;
+  const old = { images: original.images.map(({ order, frames, ...image }) => ({
+    id: 'P0' + order, ...image, alt: '相册第 ' + order + ' 页'
+  })) };
+  const record = data => put('image-order.json', JSON.stringify(data));
+  record(old);
+  assert.throws(() => createPreview(root, options), /未绑定/);
+  assert.throws(() => packagePhotos(root, { source, output }), /未绑定/);
+  assert.throws(() => packagePhotos(root, { source, alt: old.images.map(row => row.alt) }), /未绑定/);
+  assert.ok(!fs.existsSync(path.join(root, output)));
+  assert.ok(!fs.existsSync(path.join(root, '.write')));
+  for (const changed of [
+    { ...old, copySha256: original.copySha256 }, { ...old, title: '标题' },
+    { ...old, schemaVersion: 1 }, { images: original.images }, { ...old, cards: {} }
+  ]) {
+    record(changed);
+    assert.throws(inspect, /格式/);
+  }
+  for (const [change, hint] of [
+    [rows => rows.reverse(), /编号/],
+    [rows => rows.pop(), /数量/],
+    [rows => rows[0].file = '01.png', /file/],
+    [rows => rows[1].sha256 = '0'.repeat(64), /sha256/],
+    [rows => rows[0].height++, /height/],
+    [rows => rows[1].width++, /width/],
+    [rows => rows[1].alt = '', /替代文字/],
+    [rows => delete rows[0].alt, /格式/],
+    [rows => rows[0].order = 1, /格式/]
+  ]) {
+    const changed = structuredClone(old);
+    change(changed.images);
+    record(changed);
+    assert.throws(inspect, hint);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file('image-order.json'))), changed);
+  }
+  record(old);
+  put('01.png', png);
+  assert.throws(inspect, /编号/);
+  fs.unlinkSync(file('01.png'));
+  put('post.md', 'sessionToken=' + 'example');
+  assert.throws(inspect, /私密/);
+  put('post.md', '没有标题、标签的 **旧配文**');
+  const before = fs.readdirSync(file('')).map(name => [name, fs.readFileSync(file(name))]);
+  const tool = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+    assert.equal(command, 'ffmpeg');
+    assert.deepEqual(options.input, png);
+    return { status: 0, stderr: '', stdout: '#dimensions 0: 4x3\n0, frame\n' };
+  });
+  try {
+    syncBuiltinESMExports();
+    assert.throws(inspect, /解码尺寸/);
+  } finally {
+    tool.mock.restore();
+    syncBuiltinESMExports();
+  }
+  if (!hasDecoder()) return t.skip('本机缺少 ffmpeg，已核对失败路径。');
+  const run = spawnSync(process.execPath, [cli, '--project-root', root, '--source', source], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const result = JSON.parse(run.stdout);
+  assert.equal(result.imagesMatched, true);
+  assert.equal(result.copyBound, false);
+  assert.equal(result.publishable, false);
+  assert.match(result.message, /图片匹配.*配文未绑定.*不可发布/);
+  assert.ok(!Object.hasOwn(result, 'copySha256') && !Object.hasOwn(result, 'schemaVersion'));
+  assert.deepEqual(result.images, original.images.map((row, i) => ({ ...row, alt: old.images[i].alt })));
+  assert.deepEqual(fs.readdirSync(file('')).map(name => [name, fs.readFileSync(file(name))]), before);
 });

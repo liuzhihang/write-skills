@@ -9,7 +9,7 @@
 
 > 请从 https://github.com/liuzhihang/write-skills/releases/latest 下载正式版，核对同版 SHA256SUMS，按包内 docs/install.md 给当前项目安装六个核心 Skill。已有安装先检查，不覆盖手改。装好后告诉我怎么用。
 
-[安装和升级](docs/install.md) · [查看四种公众号排版](docs/themes.md) · [下载 v0.4.0](https://github.com/liuzhihang/write-skills/releases/tag/v0.4.0)
+[安装和升级](docs/install.md) · [查看四种公众号排版](docs/themes.md) · [下载 v0.5.0](https://github.com/liuzhihang/write-skills/releases/tag/v0.5.0)
 
 **贴图示例 · 哪些 Harness 设计可能拖累 Agent？**
 

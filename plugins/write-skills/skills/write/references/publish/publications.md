@@ -2,7 +2,7 @@
 
 只问发表状态时，用一两句回答结论和查证依据。无法核实时，说清缺少什么证据即可，不附配置教程或查询命令。
 
-按[账号说明](../services.md)在本地检查公众号。先核对本次授权的项目、账号别名、AppID 尾号及要查的标题。`ACCOUNT` 和 `FINGERPRINT` 分别取本次检查返回的 `account` 和 `fingerprint`。使用 Node.js 22 及以上版本。`S` 指向当前 `SKILL.md` 所在目录，`P` 是项目绝对路径。
+按[账号说明](../services.md)在本地检查公众号。先核对本次授权的项目、账号别名、AppID 尾号及要查的标题。`ACCOUNT` 和 `FINGERPRINT` 分别取本次检查返回的 `account` 和 `fingerprint`。使用 Node.js 22 及以上版本。`S` 指向同套核心 `write/` 目录，`P` 是项目绝对路径。
 
 ```sh
 node "$S/scripts/publish/wechat.mjs" list --project-root "$P" --account "$ACCOUNT" --service-fingerprint "$FINGERPRINT" --title "$TITLE" --offset 0 --count 20

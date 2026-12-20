@@ -409,3 +409,46 @@ test('手机阅读提示仅用于复核，不删节正文或改变渠道资格',
   assert.match(html, /文{6900}/u);
   assert.ok(!output.warnings.some(note => html.includes(note)));
 });
+
+test('按实际来源拒绝草稿原件和素材的相对路径及文件系统别名', t => {
+  const { root, file, put } = setup(t);
+  const draft = 'drafts/article.md';
+  put(draft, '# 标题\n\n' + prose);
+  put('drafts/cover.png', png);
+  assert.throws(() => createPreview(root, { ...options, source: './' + draft, cover: 'cover.png' }));
+  // Some volumes fold the Unicode long s to s when locating a directory.
+  if (fs.existsSync(file('draftſ/article.md'))) {
+    assert.throws(() => createPreview(root, { ...options, source: 'draftſ/article.md' }), /正式目录/);
+    assert.throws(() => createPreview(root, { ...options, cover: '../../draftſ/cover.png' }), /正式目录/);
+    put(options.source, '# 标题\n\n' + prose + '\n\n![示例](../../draft%C5%BF/cover.png)');
+    assert.throws(() => createPreview(root, options), /正式目录/);
+  }
+});
+
+test('普通预览提示未忽略缓存并保护已跟踪目标，不修改项目忽略规则', t => {
+  const { root, file, put, read } = setup(t);
+  const git = (...args) => {
+    const proc = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+    assert.equal(proc.status, 0, proc.stderr);
+  };
+  git('init', '-q');
+  const render = () => createPreview(root, { kind: 'article', source: options.source });
+  const initial = render();
+  assert.ok(initial.warnings.some(s => s.includes('Git') && s.includes('忽略')));
+  assert.ok(!fs.existsSync(file('.gitignore')));
+  git('add', '--', initial.preview);
+  const first = read(initial.preview);
+  put(options.source, '# 改稿\n\n' + prose);
+  assert.throws(render, /跟踪/);
+  assert.equal(read(initial.preview), first);
+  const offline = spawnSync(process.execPath, [cli, 'article', '--project-root', root, '--source', options.source],
+    { env: { HOME: process.env.HOME, PATH: '' }, encoding: 'utf8' });
+  assert.equal(offline.status, 0, offline.stderr);
+  const alternate = JSON.parse(offline.stdout);
+  assert.notEqual(alternate.preview, initial.preview);
+  assert.ok(alternate.warnings.some(s => s.includes('Git') && s.includes('新缓存')));
+  assert.equal(read(initial.preview), first);
+  git('rm', '--cached', '--', initial.preview);
+  put('.gitignore', '/.tmp/write-skills/\n');
+  assert.ok(!render().warnings.some(s => s.includes('忽略')));
+});

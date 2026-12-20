@@ -25,8 +25,14 @@ function config(loc) {
   return { ...item, data };
 }
 
+function builtinTheme(id) {
+  const name = id === 'neutral' ? 'default' : id;
+  return path.join(skillRoot, 'assets/themes', name + '.json');
+}
+
 function fetchResource(loc, relative) {
-  const file = loc.scope === 'builtin' ? path.join(skillRoot, 'assets/styles', relative)
+  const file = loc.scope === 'builtin' ? (/^[a-z][a-z0-9-]*\.json$/.test(relative)
+    ? builtinTheme(relative.slice(0, -5)) : path.join(skillRoot, 'assets/styles', relative))
     : projectPath(loc.root, loc.base + '/styles/' + relative);
   try {
     const st = fs.lstatSync(file);
@@ -78,6 +84,38 @@ function select(loc, component, id, whole) {
     res = fetchResource(loc, id + (component === 'articleTheme' ? '.json' : '.md'));
   }
   return { id, source: loc.scope, path: res.file, sha256: res.digest };
+}
+
+// A preview selector always names one scope, including when resolving a package.
+export function resolveTheme(root, selector) {
+  const [source, id, ...rest] = String(selector).split(':');
+  if (rest.length || !['builtin', 'project', 'user'].includes(source) || !valid('articleTheme', id)) {
+    throw new Error('主题选择使用 builtin:ID、project:ID 或 user:ID。');
+  }
+  return select(source === 'builtin' ? { scope: source } : place(root, source), 'articleTheme', id, false);
+}
+
+export function listThemes(root) {
+  const themes = [];
+  for (const source of ['builtin', 'project', 'user']) {
+    const loc = source === 'builtin' ? { scope: source } : place(root, source);
+    const dirs = source === 'builtin' ? ['themes', 'styles'].map(dir => path.join(skillRoot, 'assets', dir)) :
+      [projectPath(loc.root, loc.base + '/styles')];
+    for (const dir of dirs) {
+      if (!fs.existsSync(dir)) continue;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a,b) => a.name.localeCompare(b.name))) {
+        let id;
+        if (entry.isFile() && /^[a-z][a-z0-9-]{0,63}\.json$/.test(entry.name)) id = entry.name.slice(0, -5);
+        else if (entry.isDirectory() && versionPattern.test(entry.name)) {
+          id = entry.name;
+          if (!pack(loc, id, 'articleTheme').meta.components.articleTheme) continue;
+        } else continue;
+        const selected = resolveTheme(root, source + ':' + id);
+        themes.push({ selector: source + ':' + id, ...selected });
+      }
+    }
+  }
+  return themes;
 }
 
 export function resolveStyle(root, component) {

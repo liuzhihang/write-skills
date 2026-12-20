@@ -29,7 +29,7 @@ WECHAT_APP_SECRET=
 
 > 只在本地检查这个项目的公众号配置，告诉我账号别名和 AppID 尾号。不要联网。
 
-检查需要 Node.js 22+ 和 Git。私有文件检查支持 macOS、Linux。助手只运行下面对应的一条命令。`S` 是已加载的 `SKILL.md` 所在目录，`P` 是确认过的项目根目录，都用绝对路径。
+检查需要 Node.js 22+ 和 Git。私有文件检查支持 macOS、Linux。助手只运行下面对应的一条命令。`S` 是同套核心 `write/` 目录，`P` 是确认过的项目根目录，都用绝对路径。
 
 ```sh
 node "$S/scripts/services/inspect.mjs" --project-root "$P" --service wechat

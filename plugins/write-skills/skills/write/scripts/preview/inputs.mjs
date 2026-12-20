@@ -12,23 +12,28 @@ export function readLimited(file, limit) {
   return fs.readFileSync(file);
 }
 
-export function contentPath(root, relative) {
+export function contentPath(root, relative, accepted = false) {
   if (typeof relative !== 'string' || relative.split('/').some(part => !part || part.startsWith('.'))) {
     throw new Error('请使用项目内普通内容目录，不能引用隐藏目录或私有配置。');
   }
-  return projectPath(root, relative);
+  const file = projectPath(root, relative);
+  // Filesystems can fold more names than a case-insensitive JavaScript regex.
+  if (accepted && path.relative(root, fs.realpathSync.native(file)).split(path.sep)[0].toLowerCase() === 'drafts') {
+    throw new Error('请将已验收的原稿和图片放到正式目录后重新预览。');
+  }
+  return file;
 }
 
-export function readCopy(root, source, accepted, warnings) {
+export function readCopy(root, source, strict, warnings = [], { finalSource = strict } = {}) {
   if (typeof source !== 'string' || !/\.md$/i.test(source)) throw new Error('请选择 Markdown 原稿。');
-  const bytes = readLimited(contentPath(root, safeText(source)), 2 * MiB);
+  const bytes = readLimited(contentPath(root, safeText(source), finalSource), 2 * MiB);
   const raw = safeText(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).replace(/\r\n?/g, '\n');
   const front = raw.match(/^---[ \t]*\n(?:.*\n)*?(?:---|\.\.\.)[ \t]*(?:\n|$)/);
   const copy = raw.slice(front?.[0].length ?? 0).replace(/^(?:[ \t]*\n)+/, '').trimEnd();
   const heading = copy.match(/^#[ \t]+(.+)(?:\n|$)/);
   const title = heading?.[1].trim();
   const body = copy.slice(heading?.[0].length ?? 0).replace(/^(?:[ \t]*\n)+/, '');
-  if (accepted) {
+  if (strict) {
     if (front || !title || /<[^>]*>/.test(title) || Array.from(title).length > 32 || !body.trim() ||
         /^(?:<{7}|={7}|>{7})(?: |$)/m.test(copy)) {
       throw new Error('请核对定稿。首行须为 1–32 字的一级标题，需有正文，不能含 Front Matter 或冲突标记。');
@@ -87,13 +92,13 @@ function jpegSize(data, metadata) {
   throw new Error();
 }
 
-export function readImage(root, source, name, { cover = false, warnings = [], index = 1 } = {}) {
+export function readImage(root, source, name, { cover = false, accepted = false, warnings = [], index = 1 } = {}) {
   if (typeof name !== 'string' || !/\.(png|jpe?g|gif)$/i.test(name) ||
       path.posix.isAbsolute(name) || /[\\:?#\x00-\x1f]/.test(name)) {
     throw new Error('图片须为相对路径的 PNG、JPEG 或多帧 GIF。');
   }
   const relative = path.posix.join(path.posix.dirname(source), name);
-  const file = contentPath(root, safeText(relative));
+  const file = contentPath(root, safeText(relative), accepted);
   const bytes = readLimited(file, 10 * MiB - 1);
   const ext = path.posix.extname(name).toLowerCase().slice(1).replace(/^jpg$/, 'jpeg');
   try {

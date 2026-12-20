@@ -1,10 +1,13 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { safeText } from '../lib/text.mjs';
 import { parseArgs } from 'node:util';
 import { isMain, projectRoot, projectPath, writeNew, replaceIfCurrent, sha256, json } from '../lib/paths.mjs';
-import { assertGitPrivate, ServiceError } from '../lib/services.mjs';
+import { assertGitPrivate, runTool, ServiceError } from '../lib/services.mjs';
 import { normalizeArticleDigest } from '../lib/article-digest.mjs';
-import { resolveStyle } from '../lib/styles.mjs';
+import { parseSettings } from '../lib/settings.mjs';
+import { resolveStyle, resolveTheme } from '../lib/styles.mjs';
 import { photoSet } from '../photos/photos.mjs';
 import { readImage, readCopy, readLimited, MiB } from './inputs.mjs';
 import { article, escape, page, picture } from './render.mjs';
@@ -14,11 +17,31 @@ const archive = '.write/publishing/previews/';
 const cache = '.tmp/write-skills/preview/';
 const invalid = '预览清单、项目、主题、原稿或快照不匹配，请重新预览。';
 
-function compose(root, { kind, source, summary = '', author = '', cover = '', accepted = false }) {
+function parseTheme(bytes) {
+  try { return validateTheme(parseSettings(new TextDecoder('utf-8', { fatal: true }).decode(bytes))); }
+  catch { throw new Error('主题内容无效，请核对主题文件。'); }
+}
+
+function previewTheme(root, selector, themeFile) {
+  if (selector && themeFile) throw new Error('每份预览只使用一种主题。');
+  if (themeFile !== undefined) {
+    if (!/^\.tmp\/write-skills\/themes\/[a-z][a-z0-9-]{0,63}\.json$/.test(themeFile)) {
+      throw new Error('临时主题请放在 .tmp/write-skills/themes/ 下，以主题 ID 命名 JSON。');
+    }
+    const bytes = readLimited(projectPath(root, themeFile), 262144);
+    const theme = parseTheme(bytes);
+    return { bytes, theme, descriptor: { id: theme.id, source: 'trial' } };
+  }
+  const style = selector === undefined ? resolveStyle(root, 'articleTheme') : resolveTheme(root, selector);
+  const bytes = readLimited(style.path, 262144);
+  if (sha256(bytes) !== style.sha256) throw new Error('主题发生变化，请重试。');
+  return { bytes, theme: parseTheme(bytes), descriptor: { id: style.id, source: style.source } };
+}
+
+function compose(root, { kind, source, summary = '', author = '', cover = '', accepted = false }, selected, schemaVersion) {
   if (!['article', 'photos'].includes(kind) || typeof accepted !== 'boolean') throw new Error('请指定 article 或 photos。');
   if (kind === 'photos' && (summary || cover)) throw new Error('贴图使用配文和第一张图片，请去掉文章摘要与独立封面。');
   if (kind === 'photos' && accepted && author) throw new Error('贴图不单列署名，请将署名写在配文中。');
-  if (accepted && /^drafts\//i.test(source)) throw new Error('草稿只能试排，请使用已验收的定稿。');
   if (/[\r\n]/.test(safeText(author)) || Array.from(author).length > 32) throw new Error('署名应为 32 字内的单行文本。');
   if (kind === 'article' && accepted) {
     if (!cover || !summary) throw new Error('合格预览需要独立封面和显式摘要。');
@@ -30,13 +53,7 @@ function compose(root, { kind, source, summary = '', author = '', cover = '', ac
   safeText(cover);
   const warnings = [];
   const copy = readCopy(root, source, accepted, warnings);
-  const style = resolveStyle(root, 'articleTheme');
-  const themeBytes = readLimited(style.path, 262144);
-  if (sha256(themeBytes) !== style.sha256) throw new Error('主题发生变化，请重试。');
-  let theme;
-  try { theme = validateTheme(JSON.parse(themeBytes)); }
-  catch { throw new Error('主题内容无效，请核对主题文件。'); }
-
+  const { bytes: themeBytes, theme, descriptor } = selected;
   const files = new Map([['source.md', copy.bytes], ['theme.json', themeBytes]]);
   const result = { kind, title: copy.title, summary, author, html: '', caption: '', assets: [], cover: null };
   let budget;
@@ -68,7 +85,7 @@ function compose(root, { kind, source, summary = '', author = '', cover = '', ac
         return null;
       }
       let image;
-      try { image = readImage(root, source, decodeURIComponent(name), { cover: isCover, warnings, index: result.assets.length + 1 }); }
+      try { image = readImage(root, source, decodeURIComponent(name), { cover: isCover, accepted, warnings, index: result.assets.length + 1 }); }
       catch (e) {
         if (accepted || e.code !== 'ENOENT') throw e;
         warnings.push(isCover ? '未找到分享封面。' : '未找到原稿中的本地图片。');
@@ -97,8 +114,8 @@ function compose(root, { kind, source, summary = '', author = '', cover = '', ac
   const preview = page(result, theme);
   files.set('preview.html', Buffer.from(preview));
   const manifest = {
-    schemaVersion: 1, projectSha256: sha256(root), kind, source, title: result.title,
-    summary, author, cover, theme: { id: style.id, source: style.source },
+    schemaVersion, projectSha256: sha256(root), kind, source, title: result.title,
+    summary, author, cover, theme: descriptor,
     assets: result.assets, coverAsset: result.cover,
     files: Object.fromEntries([...files].map(([name, bytes]) => [name, sha256(bytes)]))
   };
@@ -120,15 +137,48 @@ function cacheHtml(root, rel, html, files) {
   return rel;
 }
 
+// Query the actual worktree, including one nested below the project. Outside a
+// worktree the preview does not depend on Git. If Git cannot inspect a worktree,
+// preserve existing caches and use a fresh filename for this preview.
+function cacheBase(root, base, manual, warnings) {
+  let cwd = path.dirname(projectPath(root, base + '.html'));
+  while (!fs.existsSync(cwd)) cwd = path.dirname(cwd);
+  let dir = cwd;
+  while (!fs.existsSync(path.join(dir, '.git'))) {
+    if (dir === path.dirname(dir)) return base;
+    dir = path.dirname(dir);
+  }
+  const names = (manual ? ['.html', '-body.html'] : ['.html'])
+    .map(suffix => path.relative(cwd, projectPath(root, base + suffix)));
+  const git = (...args) => runTool('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
+    ...args], { cwd, encoding: 'utf8' });
+  let tracked;
+  let ignored;
+  try {
+    const index = git('--literal-pathspecs', 'ls-files', '--cached', '-z', '--', ...names);
+    if (index.status !== 0) throw new Error();
+    tracked = Boolean(index.stdout);
+    ignored = names.every(name => git('check-ignore', '-q', '--', name).status === 0);
+  } catch {
+    warnings.push('无法核对 Git 跟踪状态，已使用新缓存路径。请确认 .tmp/write-skills/ 已忽略。');
+    return cache + 'preview-' + randomUUID();
+  }
+  if (tracked) throw new Error('预览缓存目标已被 Git 跟踪，请先核对并保护原文件。');
+  if (!ignored) warnings.push('预览缓存内嵌原稿和图片。请在 Git 中忽略项目的 .tmp/write-skills/。');
+  return base;
+}
+
 function temporary(root, { manifest, files, preview, warnings, result, delivery }) {
-  let base = cache + manifest.kind + '-' + sha256(manifest.source);
+  let base = cache + manifest.kind + '-' + sha256(manifest.source) + '-' +
+    sha256(json([manifest.theme, manifest.files['theme.json']]));
   let manualCopy;
-  if (delivery.recommendedDelivery === 'manual-copy') {
-    // A subsequent draft at the same source path must not replace either half of the pair.
-    base += '-' + sha256(json(manifest.files));
+  const manual = delivery.recommendedDelivery === 'manual-copy';
+  if (manual) base += '-' + sha256(json(manifest.files));
+  base = cacheBase(root, base, manual, warnings);
+  if (manual) {
     manualCopy = cacheHtml(root, base + '-body.html', '<meta charset="utf-8">' + result.html, files);
   }
-  return { preview: cacheHtml(root, base + '.html', preview, files), ...(manualCopy && { manualCopy }),
+  return { theme: manifest.theme, themeSha256: manifest.files['theme.json'], preview: cacheHtml(root, base + '.html', preview, files), ...(manualCopy && { manualCopy }),
     eligible: false, delivery, warnings };
 }
 
@@ -140,7 +190,15 @@ function privatePath(root, rel) {
 
 export function createPreview(dir, options) {
   const root = projectRoot(dir);
-  const built = compose(root, options);
+  // Existing callers also pass a v1 manifest as input to a fresh preview.
+  const legacy = options.schemaVersion === 1 && options.theme && typeof options.theme === 'object';
+  const selector = legacy ? options.theme.source + ':' + options.theme.id : options.theme;
+  const selected = previewTheme(root, selector, options.themeFile);
+  if (options.themeSha256 !== undefined && sha256(selected.bytes) !== options.themeSha256) {
+    throw new Error('所选主题与试排散列不一致，请重新预览。');
+  }
+  const explicit = !legacy && (selector !== undefined || options.themeFile !== undefined);
+  const built = compose(root, options, selected, explicit ? 2 : 1);
   if (!built.delivery.apiDraftEligible) return temporary(root, built);
   const bytes = Buffer.from(json(built.manifest));
   const prefix = archive + sha256(bytes) + '/';
@@ -158,7 +216,7 @@ export function createPreview(dir, options) {
     for (const [name, data] of pending) writeNew(root, prefix + name, data);
   }
   verifyPreview(root, manifest);
-  return { manifest, preview: prefix + 'preview.html', eligible: true, delivery: built.delivery, warnings: built.warnings };
+  return { theme: built.manifest.theme, themeSha256: built.manifest.files['theme.json'], manifest, preview: prefix + 'preview.html', eligible: true, delivery: built.delivery, warnings: built.warnings };
 }
 
 export function verifyPreview(dir, manifestRel) {
@@ -172,10 +230,18 @@ export function verifyPreview(dir, manifestRel) {
   if (manifestRel !== prefix + 'manifest.json') throw new Error(invalid);
   let manifest;
   try { manifest = JSON.parse(bytes); } catch { throw new Error(invalid); }
-  if (manifest?.schemaVersion !== 1 || manifest.projectSha256 !== sha256(root)) throw new Error(invalid);
-  // Reconstruct from current input rather than trusting any HTML, image path
-  // or eligibility flag supplied in a manifest, even across installations.
-  const built = compose(root, { ...manifest, accepted: true });
+  if (![1, 2].includes(manifest?.schemaVersion) || manifest.projectSha256 !== sha256(root)) throw new Error(invalid);
+  const { id, source } = manifest.theme ?? {};
+  if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{0,63}(?:@\d{1,5}\.\d{1,5}\.\d{1,5})?$/.test(id) ||
+      !['builtin', 'user', 'project', 'trial'].includes(source)) throw new Error(invalid);
+  const snapshot = readLimited(privatePath(root, prefix + 'theme.json'), 262144);
+  if (sha256(snapshot) !== manifest.files?.['theme.json']) throw new Error(invalid);
+  // Named themes bind the original resource in its recorded scope. A one-off
+  // trial is fully captured in the snapshot and can be removed after selection.
+  if (source === 'trial' && manifest.schemaVersion !== 2) throw new Error(invalid);
+  if (source !== 'trial' && !previewTheme(root, source + ':' + id).bytes.equals(snapshot)) throw new Error(invalid);
+  const selected = { bytes: snapshot, theme: parseTheme(snapshot), descriptor: { id, source } };
+  const built = compose(root, { ...manifest, accepted: true }, selected, manifest.schemaVersion);
   if (!built.delivery.apiDraftEligible || !bytes.equals(Buffer.from(json(built.manifest)))) throw new Error(invalid);
   for (const [name, data] of built.files) {
     if (!readLimited(privatePath(root, prefix + name), data.length).equals(data)) throw new Error(invalid);
@@ -191,8 +257,8 @@ export function verifyPreview(dir, manifestRel) {
 if (isMain(import.meta.url)) {
   try {
     const string = { type: 'string' };
-    const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-      'project-root': string, source: string, cover: string, summary: string, author: string,
+    const { values, positionals, tokens } = parseArgs({ allowPositionals: true, tokens: true, options: {
+      'project-root': string, theme: { ...string, multiple: true }, 'theme-file': { ...string, multiple: true }, 'theme-sha256': string, source: string, cover: string, summary: string, author: string,
       accepted: { type: 'boolean' }, manifest: string
     } });
     const root = values['project-root'];
@@ -201,7 +267,16 @@ if (isMain(import.meta.url)) {
     if (kind === 'verify') {
       const checked = verifyPreview(root, values.manifest);
       console.log(json({ kind: checked.kind, manifestSha256: checked.manifestSha256, eligible: true, delivery: checked.delivery, warnings: checked.warnings }));
-    } else console.log(json(createPreview(root, { ...values, kind })));
+    } else {
+      const choices = tokens.filter(t => t.kind === 'option' && ['theme', 'theme-file'].includes(t.name))
+        .map(t => t.name === 'theme' ? { theme: t.value } : { themeFile: t.value });
+      if (choices.length > 1 && (values.accepted || values['theme-sha256'] !== undefined)) {
+        throw new Error('多主题对照只用于试排，选定一套后再核对散列与生成合格预览。');
+      }
+      const render = choice => createPreview(root, { ...values, theme: undefined, kind,
+        themeSha256: values['theme-sha256'], ...choice });
+      console.log(json(choices.length > 1 ? { previews: choices.map(render) } : render(choices[0])));
+    }
   } catch (e) {
     const fallback = e.code === 'ENOENT' ? '缺少原稿、素材或快照，请核对输入。' : '预览未完成，请核对参数、文件及权限。';
     console.error(e instanceof ServiceError || e.constructor === Error && !e.code ? e.message : fallback);

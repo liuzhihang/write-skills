@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { locate, place, readSetting, editProfile } from './lib/settings.mjs';
-import { components, resolveStyle, setStyle } from './lib/styles.mjs';
+import { components, listThemes, resolveStyle, setStyle } from './lib/styles.mjs';
 import { json, skillRoot } from './lib/paths.mjs';
 
 const options = Object.fromEntries(['project-root', 'workspace-root', 'source', 'scope', 'revision',
@@ -21,6 +21,7 @@ function run() {
     if (!opt.save) throw new Error('先核对规则原文，明确保存时使用 --save。');
     return editProfile(place(root, scope), opt);
   }
+  if (action === 'themes') return { themes: listThemes(root) };
   if (action === 'style') return setStyle(root, { ...opt, scope });
   if (action !== 'inspect') throw new Error('未知操作。');
   const version = fs.readFileSync(path.join(skillRoot, 'SKILL.md'), 'utf8')

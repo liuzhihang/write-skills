@@ -3,7 +3,7 @@ import path from 'node:path';
 import { sensitive } from '../lib/text.mjs';
 import { randomInt, randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { isMain, projectRoot, projectPath, writeNew, json, sha256, entryHash } from '../lib/paths.mjs';
+import { isMain, projectRoot, projectPath, writeNew, json, sha256, entryHash, skillRoot } from '../lib/paths.mjs';
 import { ServiceError, inspectService, requestDoubao, doubaoModel, audioParams, assertGitPrivate } from '../lib/services.mjs';
 import { preflight, decode, maxSeconds } from './audio.mjs';
 
@@ -245,6 +245,7 @@ function choose(root, options) {
 }
 
 export async function audition(options) {
+  need(path.basename(skillRoot) !== 'write-video' || options.action === 'verify', '视频扩展只支持离线复验选音。');
   need(options['reviewed-lock'] === undefined || options.action === 'verify', '评分交接只支持离线复验。');
   const root = projectRoot(options['project-root']);
   switch (options.action) {

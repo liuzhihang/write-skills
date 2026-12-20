@@ -1,6 +1,6 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "write-skills",
-  "version": "0.2.0",
-  "description": "讨论选题、撰写文章、编排贴图和配图、准备口播与试听、预览微信版式、查询发表记录及按授权维护公众号草稿。"
+  "version": "0.4.0-rc.1",
+  "description": "从笔记到文章、贴图和插图。协调口播试听、定稿归档、微信多主题预览和草稿，准备站点及社媒发布材料。"
 }

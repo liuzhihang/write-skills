@@ -183,10 +183,25 @@ for (const kind of ['article', 'photos']) {
   });
 
   test(kind + ' create, verify, update and preserve comments without preview cache', async t => {
-    const { root, state, add, preview, exec } = fixture(t, kind);
+    const { root, state, add, preview, exec, write } = fixture(t, kind);
+    if (kind === 'article') {
+      const { source, summary, cover, author } = JSON.parse(readFileSync(join(root, add.manifest)));
+      const themeFile = '.tmp/write-skills/themes/selected.json';
+      const theme = JSON.parse(readFileSync(new URL('../plugins/write-skills/skills/write/assets/themes/technical-blog.json', import.meta.url)));
+      theme.styles.root = 'color:#345789;font-size:16px;line-height:1.8';
+      mkdirSync(join(root, '.tmp/write-skills/themes'), { recursive: true });
+      write(themeFile, JSON.stringify(theme));
+      const selected = { kind, source, summary, cover, author, themeFile };
+      const { themeSha256 } = createPreview(root, selected);
+      add.manifest = createPreview(root, { ...selected, accepted: true, themeSha256 }).manifest;
+      mkdirSync(join(root, '.write/styles'), { recursive: true });
+      write('.write/styles/another.json', JSON.stringify({ ...theme, styles: { ...theme.styles, root: 'color:#123123' } }));
+      write('.write/config.json', JSON.stringify({ schemaVersion: 1, style: { articleTheme: 'another' } }));
+    }
     rmSync(join(root, '.tmp'), { recursive: true, force: true });
     const plan = await prepare(root, add);
     assert.equal((await exec(plan)).state, 'verified');
+    if (kind === 'article') assert.match(state.remote.content, /color:#345789/);
     assert.deepEqual(state.writes, [...plan.uploads.map(x => x.route.split('?')[0]), 'draft/add']);
     assert.equal(state.calls.at(-1), 'draft/get');
     await assert.rejects(exec(plan), /禁止重放/);

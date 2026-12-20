@@ -28,8 +28,8 @@ function checkLocation(target) {
 // A previous installation may still be on disk after switching clients.
 // Check only directories on this path, without walking the workspace.
 function checkPackage(dir) {
-  if ((fs.existsSync(path.join(dir, 'SKILL.md')) && fs.existsSync(path.join(dir, 'manifest.json'))) ||
-      (fs.existsSync(path.join(dir, 'plugin.json')) && fs.existsSync(path.join(dir, 'skills/write/SKILL.md')))) {
+  if (fs.existsSync(path.join(dir, 'SKILL.md')) ||
+      (fs.existsSync(path.join(dir, 'plugin.json')) && fs.existsSync(path.join(dir, 'skills')))) {
     throw new Error('不要将作品或设置保存在已有安装目录中。');
   }
 }
@@ -92,7 +92,11 @@ export function replaceIfCurrent(root, relative, bytes, expected, checkFile = ()
   const temp = file + '.' + randomUUID() + '.tmp';
   checkFile(file);
   checkFile(temp);
-  fs.mkdirSync(lock, { mode: 0o700 });
+  try { fs.mkdirSync(lock, { mode: 0o700 }); }
+  catch (error) {
+    if (error.code === 'EEXIST') throw new Error('检测到 .write-lock，请先核对是否有其他写入或上次中断留下的锁。');
+    throw error;
+  }
   try {
     const revision = () => {
       const p = projectPath(root, relative);
@@ -108,6 +112,6 @@ export function replaceIfCurrent(root, relative, bytes, expected, checkFile = ()
     return true;
   } finally {
     try { fs.unlinkSync(temp); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    fs.rmdirSync(lock);
+    finally { fs.rmdirSync(lock); }
   }
 }

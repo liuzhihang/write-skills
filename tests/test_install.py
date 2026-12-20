@@ -17,6 +17,7 @@ from zipfile import ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / 'plugins/write-skills'
 SRC = PLUGIN / 'skills/write'
+CORE = ('write/', 'write-article/', 'write-photos/', 'write-visuals/', 'write-archive/', 'write-publish/')
 VERSION = json.loads((PLUGIN/'plugin.json').read_text())['version']
 
 
@@ -46,7 +47,7 @@ def write(file, data):
 def install(label, dest):
     with ZipFile(ROOT/'dist'/f'write-skills-{VERSION}-{label}.zip') as z:
         assert all(not n.startswith('/') and '..' not in Path(n).parts for n in z.namelist())
-        folder = 'write-skills/' if label == 'plugin' else 'write/'
+        folder = 'write-skills/' if label == 'plugin' else CORE
         assert {'README.md', 'docs/install.md', 'docs/guide.md'} <= set(z.namelist())
         z.extractall(dest, members=[n for n in z.namelist() if n.startswith(folder)])
     return dest / ('write-skills/skills/write' if label == 'plugin' else 'write')
@@ -111,7 +112,12 @@ class Installed(unittest.TestCase):
                 self.assertEqual(guide.count('<img ') + guide.count('!['), 6 if label == 'source' else 0)
                 if label == 'source':
                     self.assertEqual(guide, (ROOT/'README.md').read_text(encoding='utf-8'))
-                    self.assertIn('https://github.com/liuzhihang/write-skills/releases/latest', prompts[0])
+                    self.assertIn('https://github.com/liuzhihang/write-skills/releases/latest', guide)
+                    if '-' in VERSION:
+                        self.assertIn(VERSION, prompts[0])
+                        self.assertNotIn('releases/latest',prompts[0])
+                    else:
+                        self.assertIn('releases/latest',prompts[0])
                     self.assertEqual(guide.count('width="160"'), 4)
                 else:
                     self.assertNotIn('source-only', guide)
@@ -126,7 +132,7 @@ class Installed(unittest.TestCase):
                         self.assertIn('用户级插件', prompts[0])
                     else:
                         self.assertIn('给当前项目安装 write', prompts[0])
-                    folder = 'write/' if label == 'skill' else 'write-skills/'
+                    folder = CORE if label == 'skill' else 'write-skills/'
                     self.assertEqual({n for n in z.namelist() if not n.startswith(folder)},
                                      {'README.md', 'docs/install.md', 'docs/guide.md'})
                 for name in z.namelist():
@@ -186,7 +192,8 @@ class Installed(unittest.TestCase):
         tree = self.base/'source/write-skills'
         guide = tree/'docs/guide.md'
         original = guide.read_text()
-        for sample in ['WECHAT_ACCOUNT=' + uuid4().hex, 'WECHAT_APP_SECRET="' + uuid4().hex + '"',
+        for sample in ['api_key: ' + uuid4().hex, 'C:' + '/Users' + '/' + uuid4().hex,
+                       '/home' + '/' + uuid4().hex, 'WECHAT_ACCOUNT=' + uuid4().hex, 'WECHAT_APP_SECRET="' + uuid4().hex + '"',
                        "DOUBAO_TTS_API_KEY='" + uuid4().hex + "'", uuid4().hex + '@example.invalid', '13' + '0'*9]:
             write(guide, original + '\n' + sample + '\n')
             result = subprocess.run(['python3', '-B', 'tools/release.py', '--build'], cwd=tree,
@@ -197,20 +204,20 @@ class Installed(unittest.TestCase):
             self.assertNotIn(sample.split('=')[-1].strip("'\""), result.stdout + result.stderr)
             self.assertFalse((tree/'dist').exists())
 
-    def test_png_metadata_warning_and_private_text_block(self):
+    def test_png_metadata_requires_prior_review(self):
         with ZipFile(ROOT/'dist'/f'write-skills-{VERSION}-source.zip') as z:
             z.extractall(self.base/'source')
         tree = self.base/'source/write-skills'
         image = tree/'examples/album/01.png'
         original = image.read_bytes()
         sample = uuid4().hex
-        for tag in (b'caBX', b'tEXt', b'eXIf'):
+        for tag in (b'caBX', b'tEXt', b'eXIf', b'iCCP', b'tIME', b'dSIG'):
             data = tag + b'Author\0' + sample.encode()
             chunk = (len(data)-4).to_bytes(4, 'big') + data + zlib.crc32(data).to_bytes(4, 'big')
             image.write_bytes(original[:33] + chunk + original[33:])
             result = subprocess.run(['python3','-B','tools/release.py'], cwd=tree, capture_output=True,
                                     text=True, timeout=30, env={'HOME':str(self.home),'PATH':os.environ['PATH']})
-            self.assertEqual(result.returncode == 0, tag == b'caBX')
+            self.assertNotEqual(result.returncode,0)
             self.assertIn('examples/album/01.png', result.stdout + result.stderr)
             self.assertNotIn(sample, result.stdout + result.stderr)
 
@@ -254,7 +261,7 @@ class Installed(unittest.TestCase):
         self.assertEqual((snapshot(self.p), snapshot(self.home)), state)
         self.assertEqual(before,snapshot(self.skill))
         direct = self.base/'parked'
-        self.skill.rename(direct)
+        self.skill.parent.rename(direct)
         cache = self.base/'plugin-cache'
         self.skill = install('plugin',cache)
         self.assertEqual(snapshot(self.skill), before)
@@ -437,6 +444,30 @@ class Installed(unittest.TestCase):
         self.run_cli('maintenance/style-pack.py','export','--name','sky','--visual','sky.md',
                      '--license','MIT','--version','1.0.0','--archive','Plugin/write-skills/demo.zip',bad=True)
         self.assertEqual(snapshot(project/'Plugin'),before)
+
+    def test_archive_progress_survives_install_switch(self):
+        query = ['catalog.mjs', 'progress', '--channel', '图文']
+        before = snapshot(self.project)
+        self.assertEqual(self.run_cli(*query)['works'], [])
+        self.assertEqual(snapshot(self.project), before)
+        source = 'works/article/album/article.md'
+        write(self.project/source, '# 相册备份\n')
+        entry = self.run_cli('catalog.mjs', 'record', '--kind', 'article', '--source', source,
+                             '--title', '相册备份', '--accepted')
+        self.assertEqual(self.run_cli(*query)['works'][0]['state'], '待确认')
+        direct = self.base/'parked'
+        self.skill.parent.rename(direct)
+        self.skill = install('plugin', self.base/'cache')
+        self.assertEqual(snapshot(self.skill.parent), snapshot(direct))
+        update = self.run_cli(*query, '--source', source, '--state', '已发', '--revision', entry['revision'])
+        self.assertTrue(update['changed'])
+        self.assertEqual(snapshot(self.skill.parent), snapshot(direct))
+        self.skill = direct.rename(self.project/'.agents/skills')/'write'
+        saved = snapshot(self.project)
+        self.assertEqual(self.run_cli(*query)['works'][0]['state'], '已发')
+        self.assertEqual(self.run_cli('catalog.mjs', 'check')['changed'], [])
+        self.assertEqual(snapshot(self.project), saved)
+        self.assertFalse(self.p.exists())
 
     def test_content_and_install_immutability(self):
         for readonly in (True, False):

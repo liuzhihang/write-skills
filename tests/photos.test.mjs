@@ -275,6 +275,11 @@ test('只改配文时沿用原图和说明，旧图序不能代替新图序', t 
   for (const name of ['post.md', ...original.images.map(image => image.file)]) {
     fs.copyFileSync(file(name), path.join(root, draft, name));
   }
+  const draftCopy = path.join(root, draft, 'post.md');
+  assert.throws(() => createPreview(root, { ...options, source: draft + '/post.md' }), /正式目录/);
+  fs.writeFileSync(draftCopy, '缺标题\n\n#相册');
+  assert.throws(() => packagePhotos(root, { source: draft + '/post.md' }), /一级标题/);
+  fs.copyFileSync(file('post.md'), draftCopy);
   const updated = packagePhotos(root, { source: draft + '/post.md',
     alt: original.images.map(image => image.alt), output: 'works/photos/revision' });
   assert.deepEqual(updated.images, original.images);

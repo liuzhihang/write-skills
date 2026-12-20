@@ -8,7 +8,7 @@
 
 例如，作者说“将这版相册贴图和配文放进 main 公众号，新建一篇草稿，上传这三张图后核对顺序”，便可在同一任务完成这次计划和回读。由执行者在当前任务记录授权依据，传递准确的计划散列。不要把散列当作授权，也不要求作者再抄一遍。若作品、目标、上传范围或成本发生变化，先核对变化和授权。
 
-下文使用 Node.js 22 及以上版本。命令里的 `S` 为当前 `SKILL.md` 所在目录，`P` 为项目绝对路径。先核对本次账号别名和 AppID 尾号，`ACCOUNT` 与 `FINGERPRINT` 分别取本次本地检查返回的 `account` 和 `fingerprint`。`M` 取预览命令返回的项目相对路径 `manifest`。只有 `.write/publishing/previews/` 下的合格清单可用。普通试排 HTML 不具备资格。
+下文使用 Node.js 22 及以上版本。命令里的 `S` 为同一套安装中核心 `write/` 的绝对路径，`P` 为项目绝对路径。先核对本次账号别名和 AppID 尾号，`ACCOUNT` 与 `FINGERPRINT` 分别取本次本地检查返回的 `account` 和 `fingerprint`。`M` 取预览命令返回的项目相对路径 `manifest`。只有 `.write/publishing/previews/` 下的合格清单可用。普通试排 HTML 不具备资格。
 
 ## 先生成计划
 

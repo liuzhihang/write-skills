@@ -20,7 +20,7 @@
 
 ## 先检查，再导出
 
-需要 Node.js 22 及以上版本和本地 ffmpeg。`S` 为当前 `SKILL.md` 所在目录，`P` 为项目绝对路径。省略 `--output` 时只读核验。
+需要 Node.js 22 及以上版本和本地 ffmpeg。`S` 为同套核心 `write/` 目录，`P` 为项目绝对路径。省略 `--output` 时只读核验。
 
 ```sh
 node "$S/scripts/photos/package.mjs" --project-root "$P" --source drafts/photos/demo/post.md

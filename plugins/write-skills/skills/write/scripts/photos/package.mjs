@@ -30,8 +30,9 @@ function decode({ type, bytes, width, height, frames }, page) {
 
 export function packagePhotos(dir, { source, output, alt }) {
   const root = projectRoot(dir);
-  const copy = readCopy(root, source, true);
   const warnings = [];
+  // Packaging checks final copy syntax before the draft is promoted to works/.
+  const copy = readCopy(root, source, true, warnings, { finalSource: false });
   const { images, report } = photoSet(root, source, copy, true, warnings);
   if (alt !== undefined) {
     if (!Array.isArray(alt) || alt.length !== images.length) throw new Error('请按图序为每张图片提供一条 --alt。');

@@ -6,6 +6,7 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
@@ -36,10 +37,13 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+SKILLS = {'write', 'write-article', 'write-photos', 'write-visuals', 'write-archive', 'write-publish', 'write-video'}
+
+
 def installed(p):
     return p.is_dir() and (p.samefile(INSTALL) or
-        ((p/'SKILL.md').is_file() and (p/'manifest.json').is_file()) or
-        ((p/'plugin.json').is_file() and (p/'skills/write/SKILL.md').is_file()))
+        ((p/'SKILL.md').is_file() and (p.name.lower() in SKILLS or (p/'manifest.json').is_file())) or
+        ((p/'plugin.json').is_file() and any((p/'skills'/name/'SKILL.md').is_file() for name in ('write', 'write-video'))))
 
 
 def local(root, rel):
@@ -103,12 +107,15 @@ def validate(files):
     for name, entry in expected:
         check(entry == record(name, files), '风格包散列或路径不符。')
     if 'articleTheme' in components:
+        # Reject duplicate keys, then use the renderer's exact schema and CSS grammar.
         theme = load(files['articleTheme.json'])
-        colors = ['ink', 'muted', 'surface', 'accent']
-        check(isinstance(theme, dict) and set(theme) == {'id', *colors, 'fontSize', 'lineHeight'}
-              and re.fullmatch(SLUG, theme['id']) and type(theme['fontSize']) is int and 14 <= theme['fontSize'] <= 20
-              and type(theme['lineHeight']) in (float, int) and 1.5 <= theme['lineHeight'] <= 2.2
-              and all(re.fullmatch('#[a-fA-F0-9]{6}', theme[k]) for k in colors), '排版主题字段不合规。')
+        check(not SENSITIVE.search(json.dumps(theme, ensure_ascii=False)), '主题中有隐私线索。')
+        try:
+            run = subprocess.run(['node', str(SKILL / 'scripts/preview/validate-theme.mjs')],
+                                 input=files['articleTheme.json'], capture_output=True, timeout=10)
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            raise ValueError('主题分享需要本机 Node.js 22 或更高版本完成字段校验。') from None
+        check(run.returncode == 0, '排版主题字段不合规。')
     # Check decoded JSON values too. Escaped path fragments must not bypass preflight.
     check(not SENSITIVE.search(json.dumps(meta, ensure_ascii=False)), '清单中有隐私线索。')
     return meta

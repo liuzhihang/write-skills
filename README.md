@@ -1,15 +1,17 @@
 # write-skills
 
-**`write` 是一个中文写作 Skill。** 给它几条笔记，一起拟大纲、写文章、做手绘贴图。已有稿件也可以只改标题、写口播，或先看看公众号排版。
+**给助手几条笔记，一起写文章、做贴图，看看发到公众号是什么样。** `write-skills` 是一套中文创作 Skill。平时用 `write`，也可以直接点名某一步。
 
 ## 快速安装
 
 <!-- source-only -->
-用 Codex、Claude Code 等支持 Skill 的助手打开写作项目，复制下面这句话。
+这是 **0.4.0-rc.1 候选版**。将当前源码目录或同版候选包交给写作项目里的助手，再说一句。
 
-> 请从 <https://github.com/liuzhihang/write-skills/releases/latest> 获取适合当前客户端的安装包和同版 SHA256SUMS。先校验，再按包内 docs/install.md 给当前项目安装 write。已有安装不要覆盖，最后告诉我怎么调用。
+> 请用我提供的 write-skills 0.4.0-rc.1，按 docs/install.md 给当前项目安装六个核心 Skill。用压缩包时先核对同版 SHA256SUMS。已有安装不要覆盖，最后告诉我怎么调用。
 
-已有源码或下载好的包？看[本地安装说明](docs/install.md)。
+[本地安装和升级](docs/install.md) · [看四种公众号排版](docs/themes.md) · [下载已发布的稳定版](https://github.com/liuzhihang/write-skills/releases/latest)
+
+稳定版和当前候选版可能不同，安装时按实际版本的说明操作。
 
 **贴图示例 · 哪些 Harness 设计可能拖累 Agent？**
 
@@ -32,15 +34,27 @@
 ![作者给素材，Agent 拟大纲，作者确认大纲，Agent 创作与预览，作者确认定稿后由 Agent 归档](docs/workflow.png)
 <!-- /source-only -->
 
-只写正文可以停在这里。满意后说“这版定稿，请归档”。
+只写正文可以停在这里。满意后说“这版定稿，请归档”。以后也能问“[哪些还没发](docs/guide.md#归档和查进度)”。
 
-想做贴图，可以接着说“拆成三张手绘贴图，先给大纲，等我确认后只画第一张”。[看看完整示例](docs/guide.md#把文章做成三张贴图)。
+[从文章做成三张手绘贴图](docs/guide.md#把文章做成三张贴图)需要助手支持生图。没有绘图工具也能拿到逐张文案和构图建议。
 
-画图需要助手支持生图，无需配置豆包。没有绘图工具时，也能先拿到逐张文案和构图建议。
+## 装好后怎么用
+
+核心一次装好六个入口。选题、续作、口播和豆包试听找 `write`。想直接做其中一步，可以这样说。
+
+| 入口 | 试着说 |
+| --- | --- |
+| `write-article` | 只改开头，保留我的判断 |
+| `write-photos` | 拆成三张贴图，先给我大纲 |
+| `write-visuals` | 给第二节画一张流程图 |
+| `write-archive` | 哪些作品确认还没发？ |
+| `write-publish` | 对比微信的简约和技术博客主题，只看效果 |
+
+[预览和发布](docs/guide.md#预览和发布)还能准备站点副本和社媒发布单。微信公众号支持按授权写入草稿箱。需要正式配音、字幕、动画或短循环时，再[加装 `write-video`](docs/install.md#加装视频)。可直接用已有录音，制作新录音时沿用获准的项目服务。加装扩展不会下载视频工程依赖。
 
 ## 文件放在哪里
 
-只讨论不建文件。安装目录 `write/` 只放工具。草稿建议放项目的 `drafts/`，定稿放 `works/`，已有笔记可以留在原处。
+只讨论不建文件。安装目录只放工具。草稿建议放项目的 `drafts/`，定稿放 `works/`，已有笔记可以留在原处。
 
 <!-- source-only -->
 <img src="docs/project-tree.png" width="620" alt="创作项目中，.write 下有 profile.md、config.json 和 styles 目录，drafts 和 works 分别放草稿和定稿">
@@ -50,7 +64,7 @@
 
 > 记住，这个项目的标题不用问句。
 
-项目规则记在 `.write/profile.md`。自定义风格放 `.write/styles/`，默认选哪一套由 `.write/config.json` 记录。更新 `write` 保留项目设置和作品。
+项目规则记在 `.write/profile.md`。自定义风格放 `.write/styles/`，默认选哪一套由 `.write/config.json` 记录。升级核心或卸载视频都会保留项目设置和作品。
 
 - [自定义规则、写法和画风](docs/guide.md#换成自己的写法和画风) · [各功能需要的工具](docs/guide.md#需要哪些工具)
 - [豆包试听和公众号配置](plugins/write-skills/skills/write/references/services.md)只用项目里的 `.write/.env`。密钥在本机填写，别发给助手。

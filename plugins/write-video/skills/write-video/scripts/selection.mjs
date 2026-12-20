@@ -1,8 +1,6 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { parseArgs, isDeepStrictEqual } from 'node:util';
 import { audition } from './channels/audition.mjs';
-import { decode } from './channels/audio.mjs';
 import { isMain, projectRoot, projectPath, json, sha256 } from './lib/paths.mjs';
 import { assertGitPrivate, ServiceError } from './lib/services.mjs';
 
@@ -22,15 +20,6 @@ export async function selectionEvidence(options) {
   const { spec, plan, 'reviewed-lock': lockHash, approval, 'approval-hash': approvalHash } = options;
   need(/^[a-f0-9]{64}$/.test(lockHash), '缺少原始双设备评分锁。');
   const proof = await audition({ 'project-root': root, action: 'verify', spec, plan, 'reviewed-lock': lockHash });
-  need(proof.recordings.length >= 2, '保留选音结果，生产比较需要至少两位候选。');
-  for (const row of proof.recordings) {
-    const dir = path.posix.dirname(proof.file);
-    const raw = fs.readFileSync(projectPath(root, dir + '/raw/' + row.label + '.' + row.format));
-    const { wav, seconds } = decode(raw, row.format, proof.mode === 'doubao');
-    need(sha256(raw) === row.rawHash && sha256(wav) === row.wavHash && row.seconds === seconds,
-      '原始录音与盲听副本的内容或采样数不符。');
-    need(seconds >= 19.5 && seconds <= 30.5, '保留选音结果，生产候选实测时长应为 19.5 至 30.5 秒。');
-  }
   const selected = proof.recordings.find(r => r.label === proof.winner);
   const selection = {
     projectHash: sha256(root), writeSelection: { spec, planHash: plan, lockHash },

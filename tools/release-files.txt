@@ -109,6 +109,7 @@ plugins/write-skills/skills/write/scripts/maintenance/verify.mjs
 plugins/write-skills/skills/write/scripts/photos/package.mjs
 plugins/write-skills/skills/write/scripts/photos/photos.mjs
 plugins/write-skills/skills/write/scripts/preferences.mjs
+plugins/write-skills/skills/write/scripts/preview/article.mjs
 plugins/write-skills/skills/write/scripts/preview/inputs.mjs
 plugins/write-skills/skills/write/scripts/preview/preview.mjs
 plugins/write-skills/skills/write/scripts/preview/render.mjs

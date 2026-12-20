@@ -3,7 +3,7 @@
 已有整条配音要用于制作时，直接交给制作方核对。已有选音记录跳到第 4 步复验。新试听先确认片段和音色来源，按用途选择流程。
 
 - **普通试听**可以只试一个声音，本人选定并确认使用权即可，无需评分。只问要给什么时，用几句话说明需要试读原文和音色 ID，估价时再补单价。提醒密钥只在本机填、付费前会确认。用户问怎么配置时再给操作步骤。
-- **准备交给制作方**时，在导入、估算和申请付费前核对项目要求的候选数、目标时长、实测范围和评分方式。交给 `write-video` 做正式配音，要用同一段口播准备 2–4 个候选，每份实测 19.5–30.5 秒，由本人用手机外放和耳机分别评分。需要双设备评分的批次，计划中写明首次 `select` 就带 `--review`。普通选音锁写入后无法补评分。保留单人试听结果，转生产先核对缺项，不自动重新付费。
+- **准备正式配音**时，在试听规格加 `"purpose": "production"`。用已确认的完整纯口播作 `script`，选其中一整段，原文和读法都去掉首尾空白。用同一段比较 2–4 位候选，预计 20–30 秒，每份实测 19.5–30.5 秒。本人用手机外放和耳机分别评分，首次 `select` 就带 `--review`。普通选音锁不能补评分，缺证据时保留原批次，不自动重新付费。
 
 ## 1. 同一段话试听
 
@@ -25,7 +25,9 @@
 }
 ```
 
-**已有试听片段可直接导入。** 将 `mode` 改成 `import`，去掉 `fenPerTenThousand`，把 `candidates` 换成下列数组。每份文件须是同文录制的 MP3 或 WAV，单个不超过 16 MiB。记录真实来源、模型、音色、非敏感参数和项目内文件名。人声录制可用 `human`、`recording` 和匿名编号。先由本人核实同文和使用权，程序不识别语音内容。
+豆包可在同一份规格加 `"speechRate": -6`。按本次要求和项目偏好填写，[接口允许](https://docs.volcengine.com/docs/doubao-voice/unidirectional-streaming-text-to-speech-http?lang=zh) -50 到 100 的整数，省略用 0。估算返回实际的 `service.params.speech_rate`。变更语速须重新核对文本和计划，正式配音沿用入选录音的参数。
+
+**已有试听片段可直接导入。** 将 `mode` 改成 `import`，去掉 `fenPerTenThousand` 和 `speechRate`，把 `candidates` 换成下列数组。每份文件须是同文录制的 MP3 或 WAV，单个不超过 16 MiB。记录真实来源、模型、音色、非敏感参数和项目内文件名。人声录制可用 `human`、`recording` 和匿名编号。先由本人核实同文和使用权，程序不识别语音内容。
 
 ```json
 [
@@ -36,7 +38,7 @@
 
 ## 2. 估算与确认
 
-命令使用 Node.js 22+。导入、获取、选音和复验都需要 Git 检查目录归属，即使项目没有 Git 仓库。工作树内的 `.write/publishing/` 须已忽略且未跟踪。导入和获取还需要 ffmpeg 与 ffprobe。
+命令使用 Node.js 22+。导入、获取、选音和复验都需要 Git 检查目录归属，即使项目没有 Git 仓库。工作树内的 `.write/publishing/` 须已忽略且未跟踪。导入、获取及正式比选的选音和复验还需要 ffmpeg 与 ffprobe。
 
 `$S` 是同套核心 `write/` 目录，`$P` 为已核实的项目绝对路径。估算不创建文件、不读账号、不联网。核对 `textHash` 所对应的原稿、展示文本和实际发音文本。
 
@@ -92,7 +94,13 @@ node "$AUDITION" --project-root "$P" --action acquire --spec "$SPEC" --text-hash
 }
 ```
 
-示例仅说明字段。按实际听感为每个候选填完两行，保存为 `drafts/review.json` 后再选音。
+示例仅说明字段。按实际听感为每个候选填完两行，保存为 `drafts/review.json`。正式比选可用下面的命令只读检查全部原始录音、匿名副本、实测时长和评分。它不选音，也不确认使用权。
+
+```sh
+node "$AUDITION" --project-root "$P" --action check-selection --spec "$SPEC" --plan "$PLAN" --winner "$WINNER" --review drafts/review.json
+```
+
+本人选定并确认使用权后执行以下命令。`select` 会自行复查，普通使用无需额外执行上一步。
 
 ```sh
 node "$AUDITION" --project-root "$P" --action select --spec "$SPEC" --plan "$PLAN" --winner "$WINNER" --rights-confirmed --review drafts/review.json
@@ -116,7 +124,7 @@ node "$AUDITION" --project-root "$P" --action verify --spec "$SPEC" --plan "$PLA
 
 ## 5. 交给制作方复核
 
-将首次评分选音保存的 `lockHash` 作为 `$LOCK`，用原规格和同一批次只读交接。
+将首次评分选音保存的 `lockHash` 作为 `$LOCK`，用原规格和同一批次只读交接。`--reviewed-lock` 会用 ffmpeg 和 ffprobe 重新核对全部原件、匿名副本和时长。旧规格也须满足正式比选的候选数、实测时长和评分要求。单人或短片段的旧记录可按第 4 步复验，不能交接正式配音。
 
 ```sh
 node "$AUDITION" --project-root "$P" --action verify --spec "$SPEC" --plan "$PLAN" --reviewed-lock "$LOCK"

@@ -1,3 +1,5 @@
+import { fence, fenceEnd, heading as title } from './article.mjs';
+
 export function escape(text) {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -17,8 +19,6 @@ export function picture(src, alt, theme, layout) {
 
 const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(s => s.trim());
 const list = /^([ \t]*)([-+*]|\d+\.)[ \t]+(.+)$/;
-const fence = /^ {0,3}(`{3,}|~{3,})/;
-const title = /^ {0,3}(#{1,6})[ \t]+(.+)/;
 const rule = /^ {0,3}(?:-{3,}|\*{3,})\s*$/;
 const tokens = /`([^`\n]+)`|(!?)\[([^\[\]\n]*)\]\(([^()\n]+)\)|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*/g;
 
@@ -84,7 +84,7 @@ export function article(body, theme, image, accepted, warnings) {
     if (!line.trim()) continue;
     const marker = line.match(fence)?.[1];
     if (marker) {
-      const code = [], end = new RegExp('^ {0,3}' + marker[0] + '{' + marker.length + ',}\\s*$');
+      const code = [], end = fenceEnd(marker);
       while (i < lines.length && !end.test(lines[i])) code.push(escape(lines[i++]));
       if (i === lines.length) issue('代码围栏未闭合。');
       codeLines += code.length;

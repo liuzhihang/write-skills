@@ -18,7 +18,7 @@ test('只读交接绑定原稿、整批录音和双设备评分，普通选音�
   const candidates = [310, 430].map(frequency => {
     const file = frequency + '.mp3';
     const mp3 = runTool('ffmpeg', ['-v','error','-f','lavfi','-i',
-      'sine=frequency=' + frequency + ':duration=1','-f','mp3','pipe:1']);
+      'sine=frequency=' + frequency + ':duration=20','-f','mp3','pipe:1']);
     assert.equal(mp3.status, 0);
     save(file, mp3.stdout);
     return { provider: 'human', model: 'recording', speaker: 'take' + frequency, settings: 'mono', file };
@@ -26,7 +26,7 @@ test('只读交接绑定原稿、整批录音和双设备评分，普通选音�
   const run = (action, args = {}) => audition({ 'project-root': root, spec: 'spec.json', action, ...args });
   for (const reviewed of [false, true]) {
     save('spec.json', JSON.stringify({ schemaVersion: 1, mode: 'import', id: 'take-' + reviewed,
-      script:'script.md', displayText, ttsText: displayText, seconds: 1, candidates }));
+      script:'script.md', displayText, ttsText: displayText, seconds: 20, candidates }));
     const { textHash, scriptHash } = await run('estimate');
     const { planHash: plan } = await run('plan', { 'text-hash': textHash });
     const { resultsHash } = await run('import', { plan, 'text-hash': textHash });

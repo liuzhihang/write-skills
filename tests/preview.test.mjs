@@ -6,6 +6,7 @@ import path from 'node:path';
 import { crc32 } from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { checkArticle, withoutFencedCodeBlocks } from '../plugins/write-skills/skills/write/scripts/preview/article.mjs';
 import { createPreview, verifyPreview } from '../plugins/write-skills/skills/write/scripts/preview/preview.mjs';
 import { sha256, skillRoot } from '../plugins/write-skills/skills/write/scripts/lib/paths.mjs';
 
@@ -38,6 +39,78 @@ function setup(t) {
   put(options.source, '# 找回照片\n\n' + prose + '\n\n![恢复过程](./loop.gif)');
   return { root, file, put, read };
 }
+
+test('主稿与合格预览共用标题、正文和围栏规则，代码示例中的标题不算重复', t => {
+  const { root, put } = setup(t);
+  for (const prefix of ['# 恢复照片', '\uFEFF \t\r\n#\t标题\r\n', '# ' + '🖼'.repeat(32),
+    '# 总结\n## 方法\n   ~~~md\n# 示例\n~~~~', '# 记录\n````md\n```\n# 示例\n````']) {
+    const raw = prefix + '\n' + prose;
+    const result = checkArticle(raw);
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.warnings, []);
+    assert.doesNotMatch(result.prose, /示例/);
+    put(options.source, raw);
+    assert.equal(verifyPreview(root, createPreview(root, options).manifest).title, result.title);
+  }
+  for (const raw of ['前言\n# 标题', '  # 标题', '# <b>标题</b>', '# ' + '🖼'.repeat(33),
+    '# 标题\n   # 重复', '# 标题\n~~~~\n~~~', '# 标题\n```\n~~~', '# 标题\n```\n``` 附言',
+    '---\ntitle: 旧题\n...\n# 标题', '# 标题\n<<<<<<< draft', '#   '].map(prefix => prefix + '\n' + prose)
+    .concat('# 只有标题\n \n')) {
+    const result = checkArticle(raw);
+    assert.ok(result.errors.length);
+    put(options.source, raw);
+    assert.throws(() => createPreview(root, options), error => error.message.includes(result.errors[0]));
+  }
+  const inline = '# 小节\n```name```\n' + prose;
+  assert.deepEqual(checkArticle(inline).errors, []);
+  put(options.source, inline);
+  assert.throws(() => createPreview(root, options), /未支持的标记/);
+  const draft = checkArticle('---\na: b\n---\n前言\n# 标题\n=======\n~~~', { strict: false });
+  assert.equal(draft.front, true);
+  assert.equal(draft.title, '');
+  assert.equal(draft.body, '前言\n# 标题\n=======\n~~~');
+  assert.equal(draft.prose, '前言\n# 标题\n=======\n');
+  assert.equal(draft.errors.length, 2);
+  assert.equal(draft.warnings.length, 2);
+  assert.equal(withoutFencedCodeBlocks('首行\r\n~~~\r# 注释\n~~~\n末行'), '首行\n\n\n\n末行');
+});
+
+test('从其他目录只检查指定主稿，不读标准输入、不回显原文、不生成预览', t => {
+  const { root, file, put, read } = setup(t);
+  const source = 'drafts/笔记.md';
+  const run = (name, ...args) => spawnSync(process.execPath,
+    [cli, 'check-article', '--project-root', root, '--source', name, ...args],
+    { cwd: file('works/demo'), env: { HOME: process.env.HOME, PATH: '' }, encoding: 'utf8', input: '# 其他稿\n' + prose });
+  const text = '# PRIVATE_SAMPLE\n短稿。\n![尚未交付](missing.png)';
+  put(source, text);
+  const ok = run(source);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.deepEqual(JSON.parse(ok.stdout), { ok: true });
+  assert.equal(ok.stderr, '');
+  assert.equal(read(source), text);
+  put('.write/private.md', text);
+  put('drafts/copy.txt', text);
+  put('drafts/invalid.md', Buffer.from([0xff, 0xfe]));
+  put('drafts/sensitive.md', text + '\npassword: PRIVATE_SAMPLE');
+  fs.symlinkSync(file(source), file('drafts/link.md'));
+  fs.linkSync(file('drafts/copy.txt'), file('drafts/hard.md'));
+  for (const args of [['.write/private.md'], ['drafts/../' + source], ['drafts/link.md'], ['drafts/hard.md'],
+    ['drafts/copy.txt'], ['drafts/invalid.md'], ['drafts/sensitive.md'], [file(source)],
+    [source, '--accepted'], [source, '--source', source], [source, '--publication-stdin']]) {
+    const failure = run(...args);
+    assert.equal(failure.status, 1, args.join());
+    assert.equal(failure.stdout, '');
+    assert.doesNotMatch(failure.stderr, /PRIVATE_SAMPLE/);
+  }
+  const bad = text + '\n# 第二个标题';
+  put(source, bad);
+  const failed = run(source);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /额外的一级标题/);
+  assert.equal(read(source), bad);
+  assert.equal(fs.existsSync(file('.tmp')), false);
+  assert.deepEqual(fs.readdirSync(file('.write')), ['private.md']);
+});
 
 test('普通试排不要求 Git 或账号，临时标题、相对图片、外链和缺图安全呈现', t => {
   const { root, file, put, read } = setup(t);

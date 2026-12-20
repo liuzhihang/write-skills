@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sensitive } from '../lib/text.mjs';
 import { randomInt, randomUUID } from 'node:crypto';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { isMain, projectRoot, projectPath, writeNew, json, sha256, entryHash, skillRoot } from '../lib/paths.mjs';
-import { ServiceError, inspectService, requestDoubao, doubaoModel, audioParams, assertGitPrivate } from '../lib/services.mjs';
+import { ServiceError, inspectService, requestDoubao, doubaoModel, doubaoAudio, assertGitPrivate } from '../lib/services.mjs';
 import { preflight, decode, maxSeconds } from './audio.mjs';
 
 const need = (ok, hint = '请检查试听资料、字段和参数。') => { if (!ok) throw new ServiceError(hint); };
@@ -45,13 +45,20 @@ function estimate(root, name) {
   const { mode, script, displayText, ttsText, seconds, candidates, fenPerTenThousand } = spec;
   const paid = mode === 'doubao';
   need((paid || mode === 'import') && spec.schemaVersion === 1 && identifier(spec.id));
-  const fields = ['schemaVersion','id','mode','script','displayText','ttsText','seconds','candidates'];
-  need(keys(spec, paid ? [...fields, 'fenPerTenThousand'] : fields));
+  const fields = ['schemaVersion','id','mode','script','displayText','ttsText','seconds','candidates','purpose'];
+  need(keys(spec, paid ? [...fields, 'fenPerTenThousand','speechRate'] : fields));
+  need(spec.purpose === undefined || spec.purpose === 'production', '正式比选请用 purpose: production，普通试听省略 purpose。');
   const scriptBytes = read(root, script, /\.(md|txt)$/);
   need([displayText, ttsText].every(s => typeof s === 'string' && s.trim() && s.length <= 220 && !/[<>]/.test(s)));
   need(text(scriptBytes).includes(displayText), '请从已确认的口播原文中截取展示文本。');
   need(Number.isFinite(seconds) && seconds > 0 && seconds <= maxSeconds, `试听片段须在 ${maxSeconds} 秒以内。`);
   need(Array.isArray(candidates) && candidates.length >= 1 && candidates.length <= 4);
+  if (spec.purpose === 'production') {
+    need(candidates.length >= 2 && seconds >= 20 && seconds <= 30,
+      '生产比选需要 2–4 位候选，同一段预计 20 至 30 秒的口播。');
+    need([displayText, ttsText].every(s => s.isWellFormed() && s.trim() === s),
+      '请用完整的生产分段，去掉原文和读法的首尾空白。');
+  }
   if (paid) {
     need(Number.isSafeInteger(fenPerTenThousand) && fenPerTenThousand >= 1 && fenPerTenThousand <= 10000000);
     need(candidates.every(identifier) && unique(candidates));
@@ -64,11 +71,13 @@ function estimate(root, name) {
     need(unique(candidates.map(c => JSON.stringify([c.provider,c.model,c.speaker]))));
   }
   const scriptHash = sha256(scriptBytes);
-  const textHash = digest({ scriptHash, displayText, ttsText });
+  const service = paid ? { model: doubaoModel, params: doubaoAudio(spec.speechRate) } : null;
+  // Absent optional keys are omitted from JSON, preserving older text approvals.
+  const textHash = digest({ scriptHash, displayText, ttsText, speechRate: spec.speechRate, purpose: spec.purpose });
   const calls = paid ? candidates.length : 0;
   const units = ttsText.length;
   const estimatedFen = paid ? calls * Math.ceil(units * fenPerTenThousand / 10000) : 0;
-  return { spec, scriptHash, textHash, calls, units, estimatedFen };
+  return { spec, scriptHash, textHash, calls, units, estimatedFen, service };
 }
 
 function planFor(root, options) {
@@ -84,7 +93,7 @@ function buildPlan(root, info, fingerprint) {
   let sources = null;
   if (calls) {
     need(hash(fingerprint), '缺少原批次的服务指纹。');
-    service = { fingerprint, model: doubaoModel, params: audioParams };
+    service = { fingerprint, ...info.service };
   } else {
     sources = spec.candidates.map(c => sha256(read(root, c.file, /\.(mp3|wav)$/)));
     need(unique(sources), '导入音频重复。');
@@ -121,6 +130,10 @@ function blindOrder(n) {
   return list;
 }
 
+function productionDuration(seconds) {
+  need(seconds >= 19.5 && seconds <= 30.5, '生产候选实测时长应为 19.5 至 30.5 秒。请核对本批记录，勿重放。');
+}
+
 async function acquire(root, options, plan) {
   const { calls, spec, planHash, estimatedFen } = plan;
   need(planHash === options.plan && options.action === (calls ? 'acquire' : 'import'), '模式或计划不符。');
@@ -148,7 +161,9 @@ async function acquire(root, options, plan) {
     const candidate = spec.candidates[index];
     const format = formats[index];
     const { audio, usage } = calls ?
-      await requestDoubao(root, plan.service.fingerprint, { requestId, text: spec.ttsText, speaker: candidate }) :
+      await requestDoubao(root, plan.service.fingerprint, {
+        requestId, text: spec.ttsText, speaker: candidate, speechRate: plan.service.params.speech_rate
+      }) :
       { audio: read(root, candidate.file, /\.(mp3|wav)$/), usage: null };
     const rawHash = sha256(audio);
     need(calls || rawHash === plan.sources[index], '导入音频已变化。');
@@ -161,6 +176,7 @@ async function acquire(root, options, plan) {
     save(root, plan, label + '.json', json(record));
     records.push(record);
     need(usage === null || usage <= plan.units, '实际用量超过估算，已停止后续请求，请核对账单。');
+    if (spec.purpose === 'production') productionDuration(seconds);
   }
   const results = { planHash, claimHash: digest(claim), records };
   save(root, plan, 'results.json', json(results));
@@ -185,6 +201,8 @@ function checkReview(review, results, labels, winner) {
 
 function choose(root, options) {
   const verify = options.action === 'verify';
+  const checkOnly = options.action === 'check-selection';
+  const handoff = options['reviewed-lock'] !== undefined;
   const planHash = options.plan;
   need(hash(planHash));
   const readRecord = file => JSON.parse(text(evidence(root, { planHash }, file)));
@@ -194,8 +212,14 @@ function choose(root, options) {
   need(planHash === stored && planHash === digest(data));
   const current = estimate(root, options.spec);
   need(digest(current.spec) === digest(plan.spec) && current.textHash === plan.textHash, '原稿或试听资料有变化，请重新核对。');
+  const production = current.spec.purpose === 'production';
+  need(!checkOnly || production, '只有生产比选需要在选音前核查。');
+  need(current.service ? plan.service?.model === current.service.model &&
+    isDeepStrictEqual(plan.service.params, current.service.params) : plan.service === null,
+    '试听服务或参数与原始规格不符。');
   if (!verify) {
     need(plan.project === sha256(root) && plan.entry === entryHash(), '原计划仅供离线复验。');
+    if (checkOnly) need(!fs.existsSync(projectPath(root, location(plan) + 'voice.lock.json')), '已有选音锁，请复验原记录。');
     // Selection binds the completed batch. Only planning and paid requests need live credentials.
     const bound = buildPlan(root, current, plan.service?.fingerprint);
     need(bound.planHash === planHash, '当前项目、入口版本、服务或导入来源与原计划不符。');
@@ -205,6 +229,13 @@ function choose(root, options) {
   const { mode, displayText, ttsText, candidates } = current.spec;
   const imported = mode === 'import';
   const labels = Array.from('ABCD'.slice(0, candidates.length));
+  const previous = verify ? readRecord('voice.lock.json') : null;
+  const strict = verify ? previous.schemaVersion === 1 : options.review !== undefined;
+  if (handoff) {
+    need(strict, '交接需要匹配的双设备评分锁。');
+    need(labels.length >= 2, '保留选音结果，生产比较需要至少两位候选。');
+  }
+  need(!production || strict, '生产比选在首次选音时必须提供双设备评分。');
   need(results.claimHash === digest(claim) && results.planHash === planHash && records.length === labels.length);
   need(unique(records.map(r => r.label)) && unique(records.map(r => r.wavHash)));
   for (const [i, r] of records.entries()) {
@@ -212,19 +243,25 @@ function choose(root, options) {
       ['mp3','wav'].includes(r.format) && digest(readRecord(r.label + '.json')) === digest(r));
     need(imported ? plan.sources[i] === r.rawHash && r.requestId === null :
       identifier(r.requestId) && r.format === 'mp3', '录音来源与计划不一致。');
-    need(sha256(evidence(root, plan, 'raw/' + r.label + '.' + r.format)) === r.rawHash &&
+    const raw = evidence(root, plan, 'raw/' + r.label + '.' + r.format);
+    need(sha256(raw) === r.rawHash &&
       sha256(evidence(root, plan, 'blind/' + r.label + '.wav')) === r.wavHash, '音频与试听记录不一致。');
+    if (production || handoff) {
+      const { wav, seconds } = decode(raw, r.format, !imported);
+      need(sha256(wav) === r.wavHash && seconds === r.seconds, '原始录音与盲听副本的内容或采样数不符。');
+      productionDuration(seconds);
+    }
   }
-  const previous = verify ? readRecord('voice.lock.json') : null;
   const winner = verify ? previous.winner : options.winner;
-  need(labels.includes(winner) && (verify || options['rights-confirmed'] === true), '需要本人选音及使用权确认。');
-  const strict = verify ? previous.schemaVersion === 1 : options.review !== undefined;
+  need(labels.includes(winner) && (verify || checkOnly || options['rights-confirmed'] === true), '需要本人选音及使用权确认。');
   const selected = records.find(r => r.label === winner);
   const choice = { winner, selected, rightsConfirmed: true, origin: plan.spec.candidates[selected.index], service: plan.service };
   let lock;
   if (strict) {
     const review = verify ? previous.review : load(root, options.review);
     checkReview(review, results, labels, winner);
+    if (!verify || production) need(review.rows.every(row => unique(row.negativeFlags)), '同一项评分的负面标记不能重复。');
+    if (checkOnly) return { ...current, planHash, winner, rows: review.rows, providerCallAuthorized: false };
     lock = { schemaVersion: 1, planHash, review, ...choice };
   } else {
     lock = { schemaVersion: 2, planHash, resultsHash: digest(results), ...choice };
@@ -232,8 +269,8 @@ function choose(root, options) {
   if (verify) need(digest(previous) === digest(lock), '选音记录不一致。');
   else save(root, plan, 'voice.lock.json', json(lock));
   const verified = { planHash, winner, file: location(plan) + 'voice.lock.json', lockHash: digest(lock) };
-  if (options['reviewed-lock'] === undefined) return verified;
-  need(strict && verified.lockHash === options['reviewed-lock'], '交接需要匹配的双设备评分锁。');
+  if (!handoff) return verified;
+  need(verified.lockHash === options['reviewed-lock'], '交接需要匹配的双设备评分锁。');
   const recordings = records.map(({ label, index, rawHash, wavHash, format, requestId, seconds }) => {
     const source = candidates[index];
     const origin = imported ?
@@ -241,9 +278,11 @@ function choose(root, options) {
       { provider: 'volcengine-doubao-tts', model: plan.service.model, speaker: source, settings: plan.service.params };
     return { label, origin, requestId, rawHash, wavHash, format, seconds };
   });
-  return { ...verified, mode, scriptHash: current.scriptHash, displayText, ttsText, recordings, rows: lock.review.rows };
+  return { ...verified, mode, script: current.spec.script, scriptHash: current.scriptHash,
+    displayText, ttsText, recordings, rows: lock.review.rows };
 }
 
+// Both installation units run the same checks before locking or handing off a production voice.
 export async function audition(options) {
   need(path.basename(skillRoot) !== 'write-video' || options.action === 'verify', '视频扩展只支持离线复验选音。');
   need(options['reviewed-lock'] === undefined || options.action === 'verify', '评分交接只支持离线复验。');
@@ -256,6 +295,7 @@ export async function audition(options) {
       need(options.action === 'import' || options['authorize-payment'] === true, '需要明确授权本次付费试听。');
       return acquire(root, options, planFor(root, options));
     case 'select':
+    case 'check-selection':
     case 'verify': return choose(root, options);
     default: throw new ServiceError('未知试听操作。');
   }

@@ -1,9 +1,9 @@
 {
   "source": "write-skills/skills/write",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "files": {
     "LICENSE": "2e2e8b6d57adf8ad49859ff6f177ecbbb29a7a09d3584203d3f2302f87366bbf",
-    "SKILL.md": "cb567f4e7dd310fc12636a988a67e08fd8e7630483f652c24b6a0631dd8136a0",
+    "SKILL.md": "3eb8dcf860206a5146eb416d8a3c9065e7085dbb111de3864ead26a02488cd66",
     "assets/privacy-patterns.json": "d0a7d7cafa7c4d2dede5024aa9eb52243b5eaf7306b7e81eec9050a86353bac0",
     "assets/schemas/scene-spec.schema.json": "2bec26d1993f22c69155d085bb14304e85b05484d4cd349598c61df939bec076",
     "assets/styles/author-notes@1.0.0/articleTheme.json": "187587a68a655ab0aac808fa88dc6afd37ee1b6f6f839e7ed9c1d2d7912c689a",
@@ -18,8 +18,8 @@
     "assets/themes/sketch-notes.json": "b91eb05ae121cafca94ff75d1d31fb05d94731a07ea1c7abd1c39c4f1329ad79",
     "assets/themes/technical-blog.json": "ff895499af88464cdc12fa5ce521b5b874dc4ef0fc8ab858daee6c2bbcfdbf83",
     "references/article/title-workflow.md": "f4b3a585751ce67bd67017babf449007a9150058dcc21e0b28905aa315b102f2",
-    "references/article/writing.md": "eb43cc795cb92824a6157bd5829da0c4877db783283c0d29b25f793cd4bc5a67",
-    "references/channels/audition.md": "afc61c9ab961261f73aec6daa9411683f00cf622e40644549f21910ba07d01c4",
+    "references/article/writing.md": "a51cea23f061fa6352a94f64a05392885c4c78cd7be2046d81bbc75a076fbffa",
+    "references/channels/audition.md": "b9e4ca00229e87ccc857c4a994da891cb6456a491d075b8914e01394068d9c56",
     "references/channels/workflow.md": "06adb09ef5aaaf3e4662bdb48b9383cb5386c290908b798b28337c6310b18d32",
     "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff",
     "references/extensions/archive.md": "6b27e447bb5194c0a58c7a581e41d480e60a175e4c6148017c9550c3a46417ef",
@@ -39,13 +39,13 @@
     "references/workflow.md": "7802a2c30205047ca5ef5b5ebeaeb15cee8a59071135e65f39ed09bef883de5a",
     "scripts/catalog.mjs": "71bae0406dbb7ff11a64b6d44baf151c89420f761fdae26be9a7ca0169c7d60a",
     "scripts/channels/audio.mjs": "c5f141b38bce87b9d963cf3cd0ff531422efa0bdb94cbc06b1ad574ecd8c97d6",
-    "scripts/channels/audition.mjs": "5933132de9d07dc8df82b1453a72321f9923195b5d3f2cf9c69d9c71224925a1",
+    "scripts/channels/audition.mjs": "edcbc500f74f43c6ffd2712f09b7e7553e1678bd9069d5bc7d1e46206824e96d",
     "scripts/lib/animated-gif.mjs": "2012a189178a259a6af2299a7974d02eb7af9e4fd718037a1d7e5cec72dc34bb",
     "scripts/lib/article-digest.mjs": "ff4f4655ed5c1eb47e343b87109dcc3e20e53ebcdaa4d5bb82d02196795e9051",
     "scripts/lib/gif-equivalence.mjs": "b4f171d450a57d2696d83fd49c99aeeebd3b3964d8e612394eeac79f90f9e23f",
     "scripts/lib/paths.mjs": "a2e024f0d4f72fec84614d592767403637af8b99af335ce93dd963476ce3425a",
     "scripts/lib/progress.mjs": "3d191f83f94c89fed2ae4efc1fe551937628f7e00428e1fa9a408cd982078972",
-    "scripts/lib/services.mjs": "0169364e6abe6a4d497d7b36a62fe1a6acff49b320fbf959c317c32e55963482",
+    "scripts/lib/services.mjs": "62f259c823e7d9c44e5e554cdb02d780362a1a4010f21fbcfbe1988ede8e900c",
     "scripts/lib/settings.mjs": "d7c10086971990a13b5f6d44a78ce7b40ceef179c514a35c90c1eb08ee70e0ef",
     "scripts/lib/styles.mjs": "72d2765d109cdc943b1463511a1b6ed9a4ddb0d8dfb66414e45f1ea54aac6320",
     "scripts/lib/text.mjs": "7f45249774a7b76f6b7b6e8907731ba4a75d3f088ca1657371121bc01983ed09",
@@ -55,9 +55,10 @@
     "scripts/photos/package.mjs": "c8cfda5d6aeadb3a6ca2de22780ba24e5fc3197755dea6aa478f641fcee28201",
     "scripts/photos/photos.mjs": "e135df3425e314123a2bf2e793d511d09920504d4a8c85eca6a1508ef51d898d",
     "scripts/preferences.mjs": "a58a86505fc3ae63bb09a868ba14c4070691167279d4cc705f0eb3555258235c",
-    "scripts/preview/inputs.mjs": "8d72ae152d7d7bffd02e92c4c5a230d5af8a08652a8958f555c6e96c9f7bd87f",
-    "scripts/preview/preview.mjs": "b87bb39543c72d18f17c043138660d240be28a80d235ec2c97c95687750c13fe",
-    "scripts/preview/render.mjs": "45564d626ce434beee2e1bec22caf82b155d9102fc1bc7585e2bd80faa2e6b89",
+    "scripts/preview/article.mjs": "6f68ce2711ecb469c3578f322a3d3335245fece227e852dca4851168cd55f977",
+    "scripts/preview/inputs.mjs": "094c2b0212d68320b6a9ce8baafe122f9cc6c235c4a76d72230d02a2d767aaa6",
+    "scripts/preview/preview.mjs": "18d9cc6ad0225e6ebcadcd37db6e86b57c443b54cc304553e22423f2d4fc10e3",
+    "scripts/preview/render.mjs": "4fc55c31443a93d9db579cb2d1ac93bd3b337af1a22d714f823cc4bfef22226a",
     "scripts/preview/theme.mjs": "f29a6cffc4510690c9ec979e1ce8b58b42d62fa0d0534e6eec803a7e96e7bd9c",
     "scripts/preview/validate-theme.mjs": "b3e5036c6550d381c5c16040f4a545e90097147979e4e1ebd200c1d3141207f9",
     "scripts/publish/drafts.mjs": "b443046a1a3b0843ef5fad993e2a7dc7e34abeb3070df998a4da581c0c0fdd26",
@@ -71,23 +72,23 @@
   },
   "siblings": {
     "write-article": {
-      "SKILL.md": "949e7ed209623f720ce5842d24417286fb5f009bd07518108a6bea476984be2a",
+      "SKILL.md": "55e93be8498e8f440aff6959640c2adfbae23572a5e41c15b01242715835e71f",
       "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff"
     },
     "write-photos": {
-      "SKILL.md": "668e47d725c2af7dbc34fafbffbe27376f054346b11060d592067fa5286de542",
+      "SKILL.md": "65a4075c4a3e3471dcf76018f01572be6d9d88ef83dabe8a0161c61f2ae65421",
       "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff"
     },
     "write-visuals": {
-      "SKILL.md": "187299a51050e825628dae0c2be614c83772d2da3cfa7ebe39f493a22d7832c0",
+      "SKILL.md": "662b3de29ae806b01a3e813e5bae86787361ef14044d01a6eee4f2d89b9391a4",
       "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff"
     },
     "write-archive": {
-      "SKILL.md": "c07814a3f7a4d14c50adf5dbba793fcf4b432872148c89d2ca4085ab8016e0c2",
+      "SKILL.md": "9df67593ae2e20082d28b29d1143c0f951acd9fdb226f99221a6dfc994b36a0b",
       "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff"
     },
     "write-publish": {
-      "SKILL.md": "d377559a6f40f0c49e0887213dfa29e92f1704c26150d7e1ece666f39f56b10c",
+      "SKILL.md": "147a8711169cfb63ab8a5ed3b080db7204d988df19dd7acb5793e8f5cd900efb",
       "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff",
       "references/sites.md": "9bb76f9cf3273b10a78c35ded22bb770357eee94afd8d21f159e8d5d366ff8c3",
       "references/social.md": "7b0ef671ac1811b933bed75387a365e89f17309512d4e50d1b8e670fbafd900a",

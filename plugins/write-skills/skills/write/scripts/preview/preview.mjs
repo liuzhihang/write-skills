@@ -58,7 +58,7 @@ function compose(root, { kind, source, summary = '', author = '', cover = '', ac
   if (accepted && /<[^>]*>/.test(summary)) throw new Error('摘要须使用纯文本。');
   safeText(cover);
   const warnings = [];
-  const copy = readCopy(root, source, accepted, warnings);
+  const copy = readCopy(root, source, accepted, warnings, { kind });
   const { bytes: themeBytes, theme, descriptor } = selected;
   const files = new Map([['source.md', copy.bytes], ['theme.json', themeBytes]]);
   const result = { kind, title: copy.title, summary, author, html: '', caption: '', assets: [], cover: null };
@@ -287,12 +287,18 @@ if (isMain(import.meta.url)) {
     } });
     const root = values['project-root'];
     const [kind] = positionals;
-    if (positionals.length !== 1) throw new Error('请指定 article、photos 或 verify。');
+    if (positionals.length !== 1) throw new Error('请指定 check-article、article、photos 或 verify。');
     for (const option of ['scroll-image', 'frame-images']) {
       const count = tokens.filter(t => t.kind === 'option' && t.name === option).length;
       if (count > 1 || (count && kind !== 'article')) throw new Error('特殊排版参数每项限用于文章一次。');
     }
-    if (kind === 'verify') {
+    if (kind === 'check-article') {
+      if (!root || !values.source || tokens.filter(t => t.kind === 'option').length !== 2) {
+        throw new Error('主稿检查只接受一次 --project-root 和 --source。');
+      }
+      readCopy(root, values.source, true, [], { finalSource: false, kind: 'article' });
+      console.log(json({ ok: true }));
+    } else if (kind === 'verify') {
       const checked = verifyPreview(root, values.manifest);
       console.log(json({ kind: checked.kind, manifestSha256: checked.manifestSha256, eligible: true, delivery: checked.delivery, warnings: checked.warnings }));
     } else {

@@ -372,3 +372,127 @@ test('两个离线命令同时执行同一付费计划，断流前只有一个�
   assert.ok(settled.every(r => r.status === 'rejected' && !r.reason.stderr.includes('simulated')));
   assert.equal(fs.readFileSync(root + '/count', 'utf8'), 'x');
 });
+
+test('豆包语速在估算时检查，试听计划更换语速后不能沿用', async t => {
+  const { run, root, save, spec, fetch, setup } = fixture(t);
+  assert.equal((await run('estimate')).service.params.speech_rate, 0);
+  save('voices.json', JSON.stringify(spec).slice(0, -1) + ',"speechRate":-0}');
+  assert.equal((await run('estimate')).service.params.speech_rate, 0);
+  for (const speechRate of [-50, -6, 0, 100]) {
+    save('voices.json', { ...spec, speechRate });
+    assert.deepEqual((await run('estimate')).service.params,
+      { format: 'mp3', sample_rate: 48000, speech_rate: speechRate, loudness_rate: 0 });
+  }
+  for (const speechRate of [-51, 101, true, null, '-6', 0.1]) {
+    save('voices.json', { ...spec, speechRate });
+    await assert.rejects(run('estimate'), /speechRate/);
+  }
+  const production = { ...spec, speechRate: -6, purpose: 'production' };
+  for (const change of [{ candidates: ['one'] }, { seconds: 19 }, { seconds: 31 }, { purpose: 'unknown' },
+    { displayText: '\n' + spec.displayText }, { ttsText: spec.ttsText + ' ' }, { ttsText: '\ud800' }]) {
+    save('voices.json', { ...production, ...change });
+    await assert.rejects(run('estimate'));
+  }
+  assert.equal(fs.existsSync(root + '/.write'), false);
+  save('voices.json', production);
+  const args = await setup();
+  save('voices.json', { ...production, speechRate: 8 });
+  await assert.rejects(run('acquire', args));
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(fs.existsSync(root + '/.write/publishing'), false);
+});
+
+test('生产比选首份录音过短就停止后续请求，保留领取与已取得录音', async t => {
+  if (!audioAvailable(t)) return;
+  const { run, root, save, spec, fetch, setup } = fixture(t);
+  save('voices.json', { ...spec, purpose: 'production', speechRate: -9 });
+  const args = await setup();
+  fetch.mock.mockImplementation(() => simulated(tone(360, 2), 1));
+  await assert.rejects(run('acquire', args), /19.5/);
+  const dir = root + '/.write/publishing/auditions/' + args.plan;
+  assert.equal(fs.readdirSync(dir + '/raw').length, 1);
+  assert.ok(fs.existsSync(dir + '/claim.json'));
+  assert.ok(!fs.existsSync(dir + '/results.json'));
+  await assert.rejects(run('acquire', args), /领取/);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('普通短试听和单人评分可离线复验，但不足以交接生产', async t => {
+  if (!audioAvailable(t)) return;
+  const { run, save, spec, fetch, setup } = fixture(t);
+  for (const [seconds, candidates] of [[2, ['one','two']], [20, ['one']]]) {
+    save('voices.json', { ...spec, seconds, candidates });
+    const args = await setup();
+    let n = 0;
+    fetch.mock.mockImplementation(() => simulated(tone(390 + 90 * n++, seconds), 1));
+    const { resultsHash } = await run('acquire', { ...args, calls: String(candidates.length) });
+    const rows = [...'AB'].slice(0, candidates.length).flatMap(label => ['phone-speaker','headphones'].map(device =>
+      ({ label, device, scores: [4,4,5,5,4], criticalTermErrors: 0, negativeFlags: [] })));
+    save('review.json', { resultsHash, rows });
+    const plan = args.plan;
+    const lock = await run('select', { plan, winner: 'A', review: 'review.json', 'rights-confirmed': true });
+    assert.deepEqual(await run('verify', { plan }), lock);
+    await assert.rejects(run('verify', { plan, 'reviewed-lock': lock.lockHash }),
+      seconds < 19.5 ? /19.5/ : /两位候选/);
+    assert.equal(n, candidates.length);
+  }
+});
+
+test('生产比选在落锁前复验全部原音和评分，只读检查不选音、不授权', async t => {
+  if (!audioAvailable(t)) return;
+  const { run, root, save, spec, fetch, setup } = fixture(t);
+  save('voices.json', { ...spec, purpose: 'production', speechRate: -9 });
+  const args = await setup();
+  const sent = [];
+  fetch.mock.mockImplementation((_, req) => {
+    sent.push(JSON.parse(req.body).req_params.audio_params.speech_rate);
+    return simulated(tone(350 + sent.length * 100), 1);
+  });
+  const { resultsHash } = await run('acquire', args);
+  assert.deepEqual(sent, [-9, -9]);
+  fs.unlinkSync(root + '/.write/.env');
+  const dir = root + '/.write/publishing/auditions/' + args.plan;
+  const lock = dir + '/voice.lock.json';
+  const rows = ['A','B'].flatMap(label => ['phone-speaker','headphones'].map(device =>
+    ({ label, device, scores: [4,4,4,5,5], criticalTermErrors: 0, negativeFlags: [] })));
+  const choice = { plan: args.plan, winner: 'A', review: 'review.json' };
+  const select = extra => run('select', { ...choice, 'rights-confirmed': true, ...extra });
+  await assert.rejects(select({ review: undefined }), /评分/);
+  save('review.json', { resultsHash, rows: rows.slice(0,3) });
+  await assert.rejects(select());
+  save('review.json', { resultsHash, rows });
+  const checked = await run('check-selection', choice);
+  assert.equal(checked.providerCallAuthorized, false);
+  assert.equal(checked.planHash, args.plan);
+  assert.deepEqual(checked.rows, rows);
+  assert.ok(!fs.existsSync(lock));
+  await assert.rejects(run('select', choice), /使用权/);
+  const hidden = dir + '/blind/B.wav';
+  const bytes = fs.readFileSync(hidden);
+  fs.writeFileSync(hidden, 'changed');
+  await assert.rejects(select(), /音频/);
+  assert.ok(!fs.existsSync(lock));
+  fs.writeFileSync(hidden, bytes);
+  const resultsFile = dir + '/results.json';
+  const original = fs.readFileSync(resultsFile);
+  const results = JSON.parse(original);
+  const row = results.records.find(r => r.label === 'B');
+  const receipt = dir + '/B.json';
+  const saved = fs.readFileSync(receipt);
+  row.seconds += 0.001;
+  fs.writeFileSync(receipt, json(row));
+  fs.writeFileSync(resultsFile, json(results));
+  save('review.json', { resultsHash: sha256(json(results)), rows });
+  await assert.rejects(run('check-selection', choice), /采样数/);
+  await assert.rejects(select(), /采样数/);
+  assert.ok(!fs.existsSync(lock));
+  fs.writeFileSync(resultsFile, original);
+  fs.writeFileSync(receipt, saved);
+  save('review.json', { resultsHash, rows });
+  const result = await select();
+  await assert.rejects(run('check-selection', choice), /复验/);
+  const proof = await run('verify', { plan: args.plan, 'reviewed-lock': result.lockHash });
+  assert.equal(proof.recordings[0].origin.settings.speech_rate, -9);
+  assert.equal(proof.script, spec.script);
+  assert.equal(fetch.mock.callCount(), 2);
+});

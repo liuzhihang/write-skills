@@ -43,7 +43,9 @@ node "$V/scripts/selection.mjs" --project-root "$P" --spec "$SPEC" --plan "$PLAN
 
 ### 豆包逐段录制
 
-适用于尚未录制的完整纯口播。试听时让 `script` 指向已批准的完整稿，从中连续截取约 20 至 30 秒作为 `displayText`。19.5 至 30.5 秒是每份试听录音的实测范围，完整配音可以更长，生产时仍须逐段覆盖同一份完整稿。原试听须由核心入口通过豆包 API 取得，已完成双设备评分、选音和上面的生产资格复验。人工录制、本地导入、部分重录和已有项目专用批次沿用原流程。调用前核实[豆包接口](https://docs.volcengine.com/docs/doubao-voice/unidirectional-streaming-text-to-speech-http?lang=zh)、所选声音、[当前价格](https://docs.volcengine.com/docs/doubao-voice/billing-instructions?lang=zh)、计费账号和使用权。工具固定采用获选的 `speaker`、`seed-tts-2.0`、48 kHz MP3、语速与音量调整均为零。需要其他设置时先停下核对。
+适用于尚未录制的完整纯口播。新试听用 `"purpose": "production"`，让 `script` 指向已批准的完整稿。试读其中一整段，实测 19.5 至 30.5 秒。生产逐段覆盖同一份完整稿，其中一段的 `displayText` 和 `ttsText` 必须与比选时完全一致。旧批次仍可按原记录离线复验，使用旧选音新录制也要核对这段原文和读法。
+
+原试听须由核心入口通过豆包 API 取得，已完成双设备评分、选音和上面的生产资格复验。人工录制、本地导入、部分重录和已有项目专用批次沿用原流程。调用前核实[豆包接口](https://docs.volcengine.com/docs/doubao-voice/unidirectional-streaming-text-to-speech-http?lang=zh)、所选声音、[当前价格](https://docs.volcengine.com/docs/doubao-voice/billing-instructions?lang=zh)、计费账号和使用权。全片沿用获选的 `speaker` 和 `origin.settings.speech_rate`，模型为 `seed-tts-2.0`，输出 48 kHz MP3，音量调整为 0。生产规格不另填语速。
 
 在项目内准备 `production.json`。示例中的散列需换成既有记录，价格与金额仅示意。把 `writeSelection` 原样取自复验结果，`approval` 和 `approvalHash` 对应生产资格文件及当时保存的 SHA-256。`displayText` 按原稿顺序完整覆盖原文，仅段间可跳过空白。向服务发送的是逐段 `ttsText`，读法变化须由作者确认。每段两项各不超过 220 个 UTF-16 单元，录音实测最长 40 秒。每段一次请求，整批最多 100 段，含停顿最长 10 分钟。过长的段落先拆分并核对。
 

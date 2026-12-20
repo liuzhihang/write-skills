@@ -5,7 +5,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { selectionEvidence } from './selection.mjs';
 import { decode, preflight } from './channels/audio.mjs';
 import { entryHash, isMain, json, projectPath, projectRoot, sha256, writeNew } from './lib/paths.mjs';
-import { assertGitPrivate, audioParams, doubaoModel, inspectService, requestDoubao, ServiceError } from './lib/services.mjs';
+import { assertGitPrivate, doubaoModel, inspectService, requestDoubao, ServiceError } from './lib/services.mjs';
 import { sensitive } from './lib/text.mjs';
 
 const receiptRoot = '.write/publishing/production';
@@ -40,7 +40,7 @@ function save(root, name, bytes) {
   need(read(root, name, 'recheck').equals(Buffer.from(bytes)), '生产资料写后核对失败。');
 }
 
-async function prepare(root, name) {
+async function prepare(root, name, verifying = false) {
   need(visible(name) && name.endsWith('.json'));
   const bytes = read(root, name);
   const spec = JSON.parse(text(bytes));
@@ -58,14 +58,15 @@ async function prepare(root, name) {
   projectPath(root, outputDir);
   const args = { 'project-root': root, spec: writeSelection.spec, plan: writeSelection.planHash,
     'reviewed-lock': writeSelection.lockHash };
+  const original = read(root, writeSelection.spec);
   const { report, proof } = await selectionEvidence({ ...args, approval, 'approval-hash': approvalHash });
   const { selection, origin, production } = report;
   need(production === 'verified-record' && origin.provider === 'volcengine-doubao-tts' &&
-    origin.model === doubaoModel && isDeepStrictEqual(origin.settings, audioParams),
+    origin.model === doubaoModel,
     '需要原豆包 API 比选、相同模型和参数，以及已复核的生产批准。');
   need(proof.mode === 'doubao' && proof.scriptHash === selection.scriptHash);
-  const original = read(root, writeSelection.spec);
-  const { script } = JSON.parse(text(original));
+  need(read(root, writeSelection.spec).equals(original), '试听规格在核对期间发生变化。');
+  const { script } = proof;
   need(visible(script) && /\.(md|txt)$/.test(script));
   const source = read(root, script);
   need(sha256(source) === selection.scriptHash, '口播原稿已变化。');
@@ -85,6 +86,11 @@ async function prepare(root, name) {
   });
   const pauseSamples = inventory.reduce((n, row) => n + row.afterMs * 48, 0);
   need(!rest && pauseSamples + inventory.length <= 600 * 48000, '口播不完整或停顿过长。');
+  // Old receipts may have split the sample across segments. Never relax a new recording.
+  if (!verifying || JSON.parse(text(original)).purpose === 'production') {
+    need(segments.some(row => row.displayText === proof.displayText && row.ttsText === proof.ttsText),
+      '生产口播应保留比选的完整片段和已确认读法。');
+  }
   need(read(root, name).equals(bytes), '生产规格在核对期间发生变化。');
   const summary = { schemaVersion: 1, id: spec.id, specHash: sha256(bytes), auditionSpecHash: sha256(original),
     selection, approvalHash, origin, outputDir, inventory, calls: inventory.length, fenPerTenThousand, budgetFen,
@@ -247,7 +253,8 @@ async function acquire(root, options, prepared, batch) {
       const row = plan.inventory[i];
       stage = 'request-uncertain';
       const { audio, usage } = await requestDoubao(root, plan.fingerprint,
-        { requestId, speaker: plan.origin.speaker, text: prepared.segments[i].ttsText });
+        { requestId, speaker: plan.origin.speaker, text: prepared.segments[i].ttsText,
+          speechRate: plan.origin.settings.speech_rate });
       stage = 'response-received';
       const receipt = { id: row.id, requestId, ttsHash: row.ttsHash, usage, rawHash: sha256(audio) };
       save(root, file.raw, audio);
@@ -285,7 +292,7 @@ export async function production(options) {
   const { action } = options;
   need(['estimate','plan','acquire','verify'].includes(action));
   if (action === 'acquire') need(options['authorize-payment'] === true, '需要单独授权本次生产付费请求。');
-  const prepared = await prepare(root, options.spec);
+  const prepared = await prepare(root, options.spec, action === 'verify');
   const { summary } = prepared;
   if (action === 'estimate') return summary;
   if (action === 'verify') return verify(root, prepared, options);

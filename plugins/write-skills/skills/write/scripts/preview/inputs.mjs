@@ -4,6 +4,7 @@ import zlib, { inflateSync } from 'node:zlib';
 import { projectPath, sha256 } from '../lib/paths.mjs';
 import { readAnimatedGif } from '../lib/animated-gif.mjs';
 import { safeText } from '../lib/text.mjs';
+import { checkArticle, checkCopy } from './article.mjs';
 
 export const MiB = 1024 * 1024;
 
@@ -30,21 +31,14 @@ export function contentPath(root, relative, accepted = false) {
   return file;
 }
 
-export function readCopy(root, source, strict, warnings = [], { finalSource = strict } = {}) {
+export function readCopy(root, source, strict, warnings = [], { finalSource = strict, kind } = {}) {
   if (typeof source !== 'string' || !/\.md$/i.test(source)) throw new Error('请选择 Markdown 原稿。');
   const bytes = readLimited(contentPath(root, safeText(source), finalSource), 2 * MiB);
-  const raw = safeText(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).replace(/\r\n?/g, '\n');
-  const front = raw.match(/^---[ \t]*\n(?:.*\n)*?(?:---|\.\.\.)[ \t]*(?:\n|$)/);
-  const copy = raw.slice(front?.[0].length ?? 0).replace(/^(?:[ \t]*\n)+/, '').trimEnd();
-  const heading = copy.match(/^#[ \t]+(.+)(?:\n|$)/);
-  const title = heading?.[1].trim();
-  const body = copy.slice(heading?.[0].length ?? 0).replace(/^(?:[ \t]*\n)+/, '');
-  if (strict) {
-    if (front || !title || /<[^>]*>/.test(title) || Array.from(title).length > 32 || !body.trim() ||
-        /^(?:<{7}|={7}|>{7})(?: |$)/m.test(copy)) {
-      throw new Error('请核对定稿。首行须为 1–32 字的一级标题，需有正文，不能含 Front Matter 或冲突标记。');
-    }
-  } else {
+  const raw = safeText(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+  const check = strict && kind === 'article' ? checkArticle : checkCopy;
+  const { title, body, front, errors } = check(raw);
+  if (strict && errors.length) throw new Error(errors.join(' '));
+  if (!strict) {
     if (front) warnings.push('已略过 Front Matter，未将元数据写入正文。');
     if (!title) warnings.push('首行没有一级标题，暂用文件名展示。');
   }

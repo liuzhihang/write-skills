@@ -296,9 +296,14 @@ export async function openWechat(root, expected) {
 }
 
 export const doubaoModel = 'seed-tts-2.0';
-export const audioParams = Object.freeze({ format: 'mp3', sample_rate: 48000, speech_rate: 0, loudness_rate: 0 });
+export function doubaoAudio(speechRate = 0) {
+  check(Number.isInteger(speechRate) && speechRate >= -50 && speechRate <= 100,
+    '豆包 speechRate 须为 -50 到 100 的整数。');
+  return { format: 'mp3', sample_rate: 48000, speech_rate: speechRate || 0, loudness_rate: 0 };
+}
 
-export async function requestDoubao(root, fingerprint, { text, speaker, requestId }) {
+export async function requestDoubao(root, fingerprint, { text, speaker, requestId, speechRate }) {
+  const audioParams = doubaoAudio(speechRate);
   const { secret: key } = currentService(root, 'tts', fingerprint);
   try {
     const reply = await post('https://openspeech.bytedance.com/api/v3/tts/unidirectional', {

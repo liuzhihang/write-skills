@@ -9,7 +9,7 @@ import { decode, preflight } from '../plugins/write-video/skills/write-video/scr
 import { production } from '../plugins/write-video/skills/write-video/scripts/production.mjs';
 import { verifySelection } from '../plugins/write-video/skills/write-video/scripts/selection.mjs';
 import { video } from '../plugins/write-video/skills/write-video/scripts/video.mjs';
-import { audioParams, runTool } from '../plugins/write-video/skills/write-video/scripts/lib/services.mjs';
+import { runTool } from '../plugins/write-video/skills/write-video/scripts/lib/services.mjs';
 import { json, sha256 } from '../plugins/write-video/skills/write-video/scripts/lib/paths.mjs';
 
 function tone(frequency, duration = 1) {
@@ -23,7 +23,7 @@ function reply(audio, text_words) {
     { code: 20000000, usage: { text_words } }].map(x => JSON.stringify(x)).join('\n'));
 }
 
-async function fixture(t, { git = false, repeat = false } = {}) {
+async function fixture(t, { git = false, repeat = false, speechRate } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'production-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error(); });
@@ -44,6 +44,7 @@ async function fixture(t, { git = false, repeat = false } = {}) {
   const source = segments.map(row => row.displayText).join('\n') + '\n';
   save('source.txt', source);
   save('audition.json', { schemaVersion: 1, id: 'compare', mode: 'doubao', script: 'source.txt',
+    ...(speechRate === undefined ? {} : { speechRate, purpose: 'production' }),
     displayText: segments[0].displayText, ttsText: segments[0].ttsText, candidates: ['one','two'],
     seconds: 20, fenPerTenThousand: 200 });
   const run = (action, args = {}) => audition({ 'project-root': root, action, spec: 'audition.json', ...args });
@@ -109,7 +110,8 @@ offline('完整生产先独占，再按锁定读法、参数逐段请求。删�
   const attempts = await Promise.allSettled([call('acquire', args), call('acquire', args)]);
   assert.equal(attempts.filter(row => row.status === 'rejected').length, 1);
   const result = attempts.find(row => row.status === 'fulfilled').value;
-  assert.deepEqual(sent, spec.segments.map(row => ({ text: row.ttsText, speaker: origin.speaker, audio_params: audioParams })));
+  const defaults = { format: 'mp3', sample_rate: 48000, speech_rate: 0, loudness_rate: 0 };
+  assert.deepEqual(sent, spec.segments.map(row => ({ text: row.ttsText, speaker: origin.speaker, audio_params: defaults })));
   const evidence = fs.readdirSync(root + '/' + dir).filter(n => n.endsWith('.json'))
     .map(n => fs.readFileSync(root + '/' + dir + n, 'utf8')).join('');
   assert.ok(!evidence.includes(key) && !evidence.includes(spec.segments[0].ttsText));
@@ -134,6 +136,34 @@ offline('完整生产先独占，再按锁定读法、参数逐段请求。删�
   assert.equal(fetch.mock.callCount(), 2);
 });
 
+offline('录制只沿用选中的实际语速和发音，逐段发送并支持离线复验', async (t, f) => {
+  const { root, call, save, fetch, spec } = f;
+  const { args, summary } = await f.authorize();
+  assert.equal(summary.origin.settings.speech_rate, -7);
+  save('production.json', { ...spec, speechRate: 5 });
+  await assert.rejects(call('estimate'));
+  save('production.json', { ...spec, segments: [{ ...spec.segments[0], ttsText: '换了读法。' }, spec.segments[1]] });
+  await assert.rejects(call('estimate'), /读法/);
+  save('production.json', spec);
+  const original = JSON.parse(fs.readFileSync(root + '/audition.json'));
+  save('audition.json', { ...original, speechRate: 0 });
+  await assert.rejects(call('acquire', args));
+  assert.equal(fetch.mock.callCount(), 0);
+  save('audition.json', original);
+  const sent = [];
+  fetch.mock.mockImplementation((url, init) => {
+    const { req_params: params } = JSON.parse(init.body);
+    sent.push(params.audio_params);
+    return reply(tone(650 + sent.length * 50), params.text.length);
+  });
+  const result = await call('acquire', args);
+  assert.deepEqual(sent, spec.segments.map(() =>
+    ({ format: 'mp3', sample_rate: 48000, speech_rate: -7, loudness_rate: 0 })));
+  fs.unlinkSync(root + '/.write/.env');
+  assert.deepEqual(await call('verify', { plan: args.plan, 'results-hash': result.resultsHash }), result);
+  assert.equal(fetch.mock.callCount(), 2);
+}, { speechRate: -7 });
+
 offline('音色批准不放行生产，拒绝凭据、授权、规格、原稿或权属漂移和私密读法', async (t, f) => {
   const { root, call, save, fetch, spec } = f;
   const { args } = await f.authorize();
@@ -143,6 +173,7 @@ offline('音色批准不放行生产，拒绝凭据、授权、规格、原稿�
   await call('estimate');
   for (const patch of [{ segments: spec.segments.slice(0,1) }, { outputDir: '../outside' },
     { approvalHash: '0'.repeat(64) }, { speaker: 'override' },
+    { segments: [{ ...spec.segments[0], ttsText: '未比选的发音。' }, spec.segments[1]] },
     { segments: spec.segments.map(row => ({ ...row, ttsText: 'token=synthetic' })) }]) {
     save('production.json', { ...spec, ...patch });
     await assert.rejects(call('estimate'));

@@ -1,24 +1,24 @@
 {
   "source": "write-video/skills/write-video",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "files": {
     "LICENSE": "2e2e8b6d57adf8ad49859ff6f177ecbbb29a7a09d3584203d3f2302f87366bbf",
-    "SKILL.md": "417b547082b19e6759bebe62a454441b6a0d067ba5d170cb77dafda735bc03d8",
+    "SKILL.md": "616daf5bb1f224cea3ed20598883ace5c153a07fcc506e249d924cfb17808721",
     "assets/index.jsx": "7e5411f204d4009f2ff4dcd958a541e5e94f2d0701cc7d084d373a9b3c50024c",
     "assets/privacy-patterns.json": "d0a7d7cafa7c4d2dede5024aa9eb52243b5eaf7306b7e81eec9050a86353bac0",
     "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff",
     "references/maintenance.md": "5e6cff11d8d2d37fef0a6e56cc9d17688d243dd7d11e91c59cebae6688410860",
     "references/video.md": "5d3b4afef1aaff0de7f2b01a552ae683b74214037f13a676d074df3221aea413",
-    "references/voice.md": "6d816a7d6a439a5a650fb6cd98f46ce1c182a53e7350fa355aae01c48b7bbf1f",
+    "references/voice.md": "1b3d410734d21afad71b76317a294bd9e68f3d7d32932df9eb360a12c3809aa8",
     "scripts/channels/audio.mjs": "c5f141b38bce87b9d963cf3cd0ff531422efa0bdb94cbc06b1ad574ecd8c97d6",
-    "scripts/channels/audition.mjs": "5933132de9d07dc8df82b1453a72321f9923195b5d3f2cf9c69d9c71224925a1",
+    "scripts/channels/audition.mjs": "edcbc500f74f43c6ffd2712f09b7e7553e1678bd9069d5bc7d1e46206824e96d",
     "scripts/lib/paths.mjs": "a2e024f0d4f72fec84614d592767403637af8b99af335ce93dd963476ce3425a",
-    "scripts/lib/services.mjs": "0169364e6abe6a4d497d7b36a62fe1a6acff49b320fbf959c317c32e55963482",
+    "scripts/lib/services.mjs": "62f259c823e7d9c44e5e554cdb02d780362a1a4010f21fbcfbe1988ede8e900c",
     "scripts/lib/text.mjs": "7f45249774a7b76f6b7b6e8907731ba4a75d3f088ca1657371121bc01983ed09",
     "scripts/maintenance/manage.mjs": "8bc63f1fceda33db2420adaa01c317551fb25e3f497f543d7273db67d2cf60d5",
     "scripts/maintenance/verify.mjs": "13ba2dfc3ff32a8348c30a840497529ba6926aefe9aed14364994eb4f832c41f",
-    "scripts/production.mjs": "56d77f6c119e4eaf15c6c60537841040e6eddf225792af42e27d6f3ec3ee8cca",
-    "scripts/selection.mjs": "30e6dc43decde0cf8212a0eb39df4c7087a4b2e1d50727a6e79e207edebbf17a",
+    "scripts/production.mjs": "a84f0f628d3698d38d11be2333b5ace9d373606042eb7b764e6a43df248c3f0c",
+    "scripts/selection.mjs": "f5b4139ef7cd5c7bdcf96bed24aa3e0beda5bb99ad7b36dc2b64688bb539148b",
     "scripts/video.mjs": "2d4678e81814e685de6e989f413c5c2ca92e6e570f8dd39b92cf6835036b8493"
   }
 }

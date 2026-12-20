@@ -84,7 +84,7 @@
 - **拟大纲、写作、口播和分镜**只需要能加载 Skill 的助手。画图需要助手有绘图工具。
 - **[本地微信预览](../plugins/write-skills/skills/write/references/preview/render-rules.md)**用 Node.js 22+，查看效果用浏览器。贴图打包另需 ffmpeg。生成可用于草稿的预览清单还需 Git。逐帧核对微信转码的正文 GIF 还需 ffmpeg 和 ffprobe。
 - **风格 ZIP 导入导出**需要 Python 3.10+。直接写规则或画风文件不需要它。
-- **[导入音频、试听和选音](../plugins/write-skills/skills/write/references/channels/audition.md)**用 Node.js 22+ 和 Git。导入或生成试听还需 ffmpeg 和 ffprobe，调用豆包需账号、网络和本次付费授权。普通试听可以只听一个声音，由本人离线选定并确认使用权。想把选音交给 `write-video` 正式配音，付费前就要按同一段口播准备 2–4 个候选，每个约 20–30 秒，用手机外放和耳机分别评分。单人试听记录不能直接用于生产。
+- **[导入音频、试听和选音](../plugins/write-skills/skills/write/references/channels/audition.md)**用 Node.js 22+ 和 Git。导入、生成试听和复核正式比选的录音还需 ffmpeg 和 ffprobe，调用豆包需账号、网络和本次付费授权。普通试听可以只听一个声音，由本人离线选定并确认使用权。想把选音交给 `write-video` 正式配音，先用 `"purpose": "production"`，按同一段口播准备 2–4 个候选，每个约 20–30 秒，用手机外放和耳机分别评分。单人试听记录不能直接用于生产。
 - **视频扩展**的本地制作需要 Node.js 22+、ffmpeg 和 ffprobe。可编辑工程的依赖由项目自行管理。
 - **[查发表记录](../plugins/write-skills/skills/write/references/publish/publications.md)和[操作草稿](../plugins/write-skills/skills/write/references/publish/article-draft-update.md)**用 Node.js 22+、Git、网络和公众号账号。只在授权范围内上传素材、新建或更新草稿并回读，不正式发表或群发。单独上传永久视频素材还需支持 `fd` 输入的 ffmpeg 检查视频帧，复核已上传素材的标题与简介无需 ffmpeg。
 

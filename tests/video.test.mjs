@@ -188,10 +188,13 @@ test('沿用核心试听证据，离线复验原稿、评分、原件、选音�
     source('sine=frequency=' + n + ':sample_rate=48000:duration=20', n + '.wav');
     return { provider: 'human', model: 'recording', speaker: 'take' + n, settings: 'mono', file: n + '.wav' };
   });
-  save('spec.json', { schemaVersion: 1, mode: 'import', id: 'audio', script: 'script.md',
-    displayText: text, ttsText: text, seconds: 20, candidates });
+  const input = { schemaVersion: 1, mode: 'import', id: 'audio', script: 'script.md',
+    displayText: text, ttsText: text, seconds: 20, candidates, purpose: 'production' };
   const args = { 'project-root': root, spec: 'spec.json' };
   const run = (action, extra) => audition({ ...args, action, ...extra });
+  save('spec.json', { ...input, speechRate: 0 });
+  await assert.rejects(run('estimate'));
+  save('spec.json', input);
   const { textHash } = await run('estimate');
   const { planHash: plan } = await run('plan', { 'text-hash': textHash });
   const { resultsHash } = await run('import', { plan, 'text-hash': textHash });

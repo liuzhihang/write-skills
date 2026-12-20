@@ -5,13 +5,11 @@
 ## 快速安装
 
 <!-- source-only -->
-这是 **0.4.0-rc.1 候选版**。将当前源码目录或同版候选包交给写作项目里的助手，再说一句。
+在写作项目里，把这句话发给助手。
 
-> 请用我提供的 write-skills 0.4.0-rc.1，按 docs/install.md 给当前项目安装六个核心 Skill。用压缩包时先核对同版 SHA256SUMS。已有安装不要覆盖，最后告诉我怎么调用。
+> 请从 https://github.com/liuzhihang/write-skills/releases/latest 下载正式版，核对同版 SHA256SUMS，按包内 docs/install.md 给当前项目安装六个核心 Skill。已有安装先检查，不覆盖手改。装好后告诉我怎么用。
 
-[本地安装和升级](docs/install.md) · [看四种公众号排版](docs/themes.md) · [下载已发布的稳定版](https://github.com/liuzhihang/write-skills/releases/latest)
-
-稳定版和当前候选版可能不同，安装时按实际版本的说明操作。
+[安装和升级](docs/install.md) · [查看四种公众号排版](docs/themes.md) · [下载 v0.4.0](https://github.com/liuzhihang/write-skills/releases/tag/v0.4.0)
 
 **贴图示例 · 哪些 Harness 设计可能拖累 Agent？**
 

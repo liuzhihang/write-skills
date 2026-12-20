@@ -8,7 +8,7 @@
 
 先在当前客户端[检查已有入口](#检查当前入口)。已经安装时，说明位置、版本和调用方式，不重复安装，不覆盖文件。首次安装默认用客户端支持的项目级 Skill。用户明确选择插件时，按对应的插件方式安装。无法判断客户端或写作项目时，先问清楚。
 
-体验候选版用本地源码或维护者提供的同版包和校验表，不能用旧稳定版替代。需要下载时，在[稳定发行页](https://github.com/liuzhihang/write-skills/releases/latest)取同版 `SHA256SUMS` 和一个对应的包。核心直装取 `write-skills-<版本>-skill.zip`，Codex 本地插件取 `write-skills-<版本>-source.zip`，Antigravity 插件取 `write-skills-<版本>-plugin.zip`。安装包留在客户端扫描目录外。
+从[正式发行页](https://github.com/liuzhihang/write-skills/releases/latest)下载同一版本的 `SHA256SUMS` 和一个对应的包。核心直装取 `write-skills-<版本>-skill.zip`，Codex 本地插件取 `write-skills-<版本>-source.zip`，Antigravity 插件取 `write-skills-<版本>-plugin.zip`。安装包留在客户端扫描目录外。
 
 有完整源码时直接使用下面列出的源码路径，不需要先构建 ZIP。收到 ZIP 时，先核对来源和同版 `SHA256SUMS`，再解压到空目录。保留校验文件，升级时可用它检查旧安装。macOS 可用 `shasum -a 256 文件名.zip`，Linux 用 `sha256sum 文件名.zip`，PowerShell 用 `Get-FileHash -Algorithm SHA256 文件名.zip`。只比对对应的一行。来源无法确认或校验值不符时先停止。
 
@@ -78,7 +78,7 @@ node "$S/scripts/preferences.mjs" inspect --project-root "$P"
 
 日常创作不自动联网查版本。说“检查更新”只比较已安装版本和正式版，“升级全部”只更新已安装的单元。候选版不自动降级。
 
-已拿到试听音频但还没选音时，先在原项目用原版完成选音。换版本或搬迁后可离线复验已保存的选择。保留尚未完成的批次，不重复下单。
+已拿到试听音频但还没选音时，先在原项目用原版完成选音。换版本或搬迁后可离线复验已保存的选择。保留尚未完成的批次，不重复下单。旧版尚未执行的公众号草稿计划需要在新版按原授权范围重新预览、核对目标并生成计划。已有写入结果不明时先核查原回执，不重复提交。
 
 1. **先检查手改。** 新包先放到客户端不会扫描的位置。若曾在旧安装里改过文件，先备份。写作习惯可以移到项目 `.write/profile.md`，自定义风格移到 `.write/styles/`，用 `.write/config.json` 选择。自己改过的程序另行保存。
 2. **更新原来的安装方式。** 直装按[套件维护](../plugins/write-skills/skills/write/references/maintenance.md)把旧单元移到扫描范围外备份，整套换入。0.2 或 0.3 只有 `write/` 的旧版升级时，先查五个新增目录有无冲突。Codex 本地市场先备份旧源码目录，把新版完整源码放在原来登记的相同路径，按更新范围分别运行 `codex plugin add write-skills@writing-workshop` 或 `codex plugin add write-video@writing-workshop`。Antigravity 对相应的新版插件根重新运行安装命令。“升级全部”且两者都已安装时，两条命令都执行并分别核对版本。插件缓存交给客户端管理。

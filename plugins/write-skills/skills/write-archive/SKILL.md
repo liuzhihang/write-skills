@@ -2,7 +2,7 @@
 name: write-archive
 description: 只读查询已有作品目录、稿件文件和渠道进度，按授权收好定稿、登记或纠正进度。适用于查漏、回读后记账和定稿交接。查询真实平台或执行发布用 write-publish。
 metadata:
-  version: "0.4.0-rc.1"
+  version: "0.4.0"
 ---
 
 # 归档和查进度

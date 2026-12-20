@@ -1,46 +1,17 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { entryHash, json, projectPath, replaceIfCurrent, sha256, writeNew } from '../lib/paths.mjs';
-import { ServiceError, assertGitPrivate, inspectWechatAccount, openWechat } from '../lib/services.mjs';
+import { ServiceError, assertGitPrivate, openWechat } from '../lib/services.mjs';
+import { assertGifDecodable } from '../lib/gif-equivalence.mjs';
+import { readLimited } from '../preview/inputs.mjs';
 import { verifyPreview } from '../preview/preview.mjs';
 import {
   DraftError, baseline, compareFields, digest, displayTitle, draftBody, getDraft,
-  mediaId, permanent, readBack, requireThat, restoreArticle, uploadForm, uploaded, verifyGif,
+  mediaId, permanent, readBack, requireThat, restoreArticle, uploadForm, uploaded, verifyCdnImage, verifyLayouts,
 } from './wechat-api.mjs';
-
-const directory = '.write/publishing/';
-const planFile = hash => directory + 'plans/' + hash + '.json';
-const receiptFile = hash => directory + 'receipts/' + hash + '.json';
-const hashPattern = /^[a-f0-9]{64}$/;
-
-function privatePath(root, relative) {
-  const path = projectPath(root, relative);
-  assertGitPrivate(path);
-  return path;
-}
-
-function readPlan(root, hash) {
-  requireThat(hashPattern.test(hash), '请提供完整的计划 SHA-256。');
-  const bytes = readFileSync(privatePath(root, planFile(hash)));
-  requireThat(sha256(bytes) === hash, '计划散列不符。');
-  const plan = JSON.parse(bytes);
-  requireThat(plan.schemaVersion === 1, '请使用与计划兼容的版本。');
-  return plan;
-}
-
-function readReceipt(root, hash) {
-  const bytes = readFileSync(privatePath(root, receiptFile(hash)));
-  const record = JSON.parse(bytes);
-  requireThat(record.schemaVersion === 1 && record.planSha256 === hash, '回执与计划不符。');
-  return { record, receiptSha256: sha256(bytes) };
-}
-
-export function accountFor(root, alias, expected) {
-  requireThat(typeof expected === 'string' && hashPattern.test(expected), '请先核对本次公众号账号和指纹。');
-  const binding = inspectWechatAccount(root);
-  requireThat(binding.account === alias && binding.fingerprint === expected, '账号、项目或 .write/.env 已变化，请重新核对。');
-  return binding;
-}
+import {
+  accountFor, directory, hashPattern, planFile, privatePath, readAccount, readPlan, readReceipt, receiptFile, sameAccount,
+} from './records.mjs';
 
 function recover(root, oldHash, account, assets) {
   const old = readPlan(root, oldHash);
@@ -60,71 +31,106 @@ function recover(root, oldHash, account, assets) {
 // A verified write is evidence only for its own account, target and ordered
 // images. Never read upload paths or execute routes from a historical receipt.
 function verifiedSource(root, source, account, target, preview, assets) {
-  const { planSha256, restoreCover } = source;
+  const { planSha256, restoreCover, reuseBody } = source;
   const old = readPlan(root, planSha256);
   const { record, receiptSha256 } = readReceipt(root, planSha256);
   const failure = '需要同一账号、目标和载体的完整 verified 计划及回执。';
   const write = record.operations.at(-1);
-  const sameAccount = Object.hasOwn(old, 'accountIdentity')
-    ? old.accountIdentity === account.accountIdentity : old.fingerprint === account.fingerprint;
-  requireThat(old.kind === preview.kind && old.account === account.account && sameAccount &&
-    (old.action === 'add' ? old.target === null : old.action === 'update' && old.target === target) &&
-    old.draft === 'draft/' + old.action && write?.route === old.draft && write.mediaId === target &&
+  requireThat(old.kind === preview.kind && sameAccount(old, account) &&
+    (old.action === 'add' ? old.target === null : old.action === 'update' && old.target === write?.mediaId) &&
+    old.draft === 'draft/' + old.action && write?.route === old.draft && (!target || write.mediaId === target) &&
     record.state === 'verified' && record.operations.every(op => op.status === 'succeeded') &&
     hashPattern.test(record.expected) && record.readBack === record.expected, failure);
-  if (restoreCover) requireThat(old.kind === 'article' && old.manifestSha256 === preview.manifestSha256,
+  const origin = mediaId(write.mediaId);
+  if (restoreCover) requireThat(target && old.kind === 'article' && old.manifestSha256 === preview.manifestSha256,
     '封面恢复仅支持上次已核验的同一篇文章和预览。');
+  if (reuseBody) requireThat(!restoreCover && old.kind === 'article', '正文素材复用仅适用于文章。');
 
   let index = 0;
   const images = [];
-  for (const asset of old.assets) {
+  const ids = [];
+  for (const [position, asset] of old.assets.entries()) {
+    const body = old.kind === 'article' && position < old.assets.length - 1;
+    requireThat(asset.role === (body ? 'body' : old.kind === 'article' ? 'cover' : 'photo'), failure);
     let id = asset.mediaId;
     if (!['reuse', 'preserve'].includes(asset.route)) {
       const op = record.operations[index++];
-      requireThat(op?.route === asset.route && op.sha256 === asset.sha256, failure);
+      const route = body && asset.type !== 'image/gif' ? 'media/uploadimg' : permanent;
+      requireThat(op?.route === route && asset.route === route && op.sha256 === asset.sha256, failure);
       id = op.mediaId;
-    }
-    if (asset.role === 'body' && old.kind === 'article') continue;
-    requireThat(asset.role === (old.kind === 'article' ? 'cover' : 'photo') &&
-      [permanent, 'reuse'].includes(asset.route), failure);
-    images.push({ sha256: asset.sha256, type: asset.type, mediaId: mediaId(id) });
+    } else if (asset.route === 'preserve') requireThat(body && old.source?.restoreCover, failure);
+    if (!body) ids.push(mediaId(id));
+    if (!body || reuseBody) images.push({ ...asset, position, id });
   }
   requireThat(index === record.operations.length - 1 &&
-    (old.kind === 'article' ? images.length === 1 : images.length >= 1), failure);
-  // Identical files may have distinct permanent IDs. Consume each occurrence
-  // in its original order while keeping the full baseline for drift checks.
-  const ids = images.map(row => row.mediaId);
+    (old.kind === 'article' ? ids.length === 1 : ids.length >= 1 && ids.length <= 20), failure);
+
+  // A body URL is never copied out of a receipt. Re-read its position in the
+  // verified source and check the bytes against this preview on both passes.
   for (const asset of assets) {
-    if (asset.role === 'body') {
-      if (restoreCover) asset.route = 'preserve';
+    if (restoreCover && asset.role === 'body') {
+      asset.route = 'preserve';
       continue;
     }
-    const match = images.findIndex(row => row.sha256 === asset.sha256 && row.type === asset.type);
+    const match = images.findIndex(row => row.role === asset.role && row.sha256 === asset.sha256 && row.type === asset.type);
     if (match < 0) continue;
     const [prior] = images.splice(match, 1);
-    Object.assign(asset, { route: 'reuse', mediaId: prior.mediaId, size: statSync(projectPath(root, asset.path)).size });
+    asset.route = 'reuse';
+    if (asset.role === 'body') asset.sourceIndex = prior.position;
+    else Object.assign(asset, { mediaId: prior.id, size: statSync(projectPath(root, asset.path)).size });
   }
   requireThat(assets.some(asset => asset.route === 'reuse'), '没有可复用的原图，请核对素材与上传范围。');
-  return { planSha256, receiptSha256, restoreCover, expected: record.expected, ids };
+  return { planSha256, receiptSha256, origin, restoreCover, reuseBody, expected: record.expected, ids };
 }
 
 async function boundBaseline(client, plan) {
-  const item = await getDraft(client, plan.target, plan.kind);
+  const item = await getDraft(client, plan.target ?? plan.source.origin, plan.kind);
   if (!plan.source) return { item, snapshot: baseline(item, plan) };
   const { restoreCover, expected, ids } = plan.source;
   const checked = restoreCover ? restoreArticle(item, ids[0]) : item;
+  if (restoreCover) verifyLayouts(checked.content, plan.assets);
   const remote = plan.kind === 'photos' ? checked.image_info?.image_list?.map(row => row.image_media_id) : [checked.thumb_media_id];
   const { sha256, urls } = compareFields(checked);
   requireThat(sha256 === expected && digest(remote) === digest(ids),
     '远端基线与已核验回执不符，请核对内容和图序。');
-  const snapshot = { ...baseline(checked, plan), sha256: digest(item), ...(restoreCover ? { bodySha256: digest(item.content) } : {}) };
+  const snapshot = plan.target ? baseline(checked, plan) : { title: displayTitle(item.title) };
+  snapshot.sha256 = digest(item);
+  if (restoreCover) snapshot.bodySha256 = digest(item.content);
   return { item, snapshot, urls };
 }
 
-async function verifyImages(client, plan, urls) {
+// Transcode comparison is opt-in. Decode the bound snapshot before making
+// a request, even if the first network operation would upload another asset.
+function imageVerifier(root, plan, comparisons) {
+  const originals = new Map();
+  if (plan.allowGifTranscode) {
+    for (const asset of plan.assets) {
+      if (asset.role !== 'body' || asset.type !== 'image/gif') continue;
+      const prefix = directory + 'previews/' + plan.manifestSha256 + '/media/';
+      requireThat(hashPattern.test(plan.manifestSha256) && asset.path.startsWith(prefix)
+        && /^\d{2,3}\.gif$/.test(asset.path.slice(prefix.length)), '正文 GIF 路径不符。');
+      const bytes = readLimited(privatePath(root, asset.path), 10 * 1024 * 1024);
+      requireThat(sha256(bytes) === asset.sha256, '正文 GIF 原件已变化。');
+      try { assertGifDecodable(bytes); }
+      catch { throw new DraftError('正文 GIF 解码失败，请核对文件、预算和本机 ffmpeg、ffprobe。'); }
+      originals.set(asset.sha256, bytes);
+    }
+    requireThat(originals.size, '逐帧核对转码仅适用于含正文 GIF 的文章。');
+  }
+  return async (url, asset) => {
+    const report = await verifyCdnImage(url, asset, originals.get(asset.sha256), comparisons);
+    if (report) comparisons.push(report);
+  };
+}
+
+async function verifyImages(client, plan, urls, verifyImage) {
   for (const [index, asset] of plan.assets.entries()) {
-    if (asset.route === 'preserve' && asset.type === 'image/gif') await verifyGif(urls[index], asset.sha256);
-    if (asset.route !== 'reuse' || !asset.mediaId) continue;
+    if (asset.role === 'body') {
+      if (asset.route === 'preserve' && asset.type === 'image/gif') await verifyImage(urls[index], asset);
+      if (asset.route === 'reuse') await verifyImage(urls[asset.sourceIndex], asset);
+      continue;
+    }
+    if (asset.route !== 'reuse') continue;
     const image = await client.getImage(asset.mediaId);
     requireThat(image.sha256 === asset.sha256 && image.size === asset.size && image.type === asset.type,
       '永久图片与本地原件的散列、大小或类型不同，请只读核实。');
@@ -133,7 +139,7 @@ async function verifyImages(client, plan, urls) {
 
 // Derive every operation again from the qualified preview. The plan itself
 // cannot supply executable API routes, upload paths or replacement HTML.
-function derive(root, account, { action, target, manifest, recovery, source, id, comments, authorMode }, previous) {
+function derive(root, account, { action, target, manifest, recovery, source, id, comments, authorMode, allowGifTranscode }, previous) {
   requireThat(action === 'add' ? target == null : action === 'update' && mediaId(target),
     '新建不能指定目标，更新须提供唯一目标。');
   requireThat(typeof manifest === 'string' && manifest.startsWith(directory) && !/[?#]/.test(manifest),
@@ -141,8 +147,8 @@ function derive(root, account, { action, target, manifest, recovery, source, id,
   const preview = verifyPreview(root, manifest);
   const { kind, title, manifestSha256, sourceSha256, themeSha256 } = preview;
   requireThat(kind !== 'photos' || !preview.author, '请在配文中保留贴图署名。');
-  const assets = preview.assets.map(({ path, sha256, type }) => ({
-    role: kind === 'article' ? 'body' : 'photo', path, sha256, type,
+  const assets = preview.assets.map(({ path, sha256, type, layout }) => ({
+    role: kind === 'article' ? 'body' : 'photo', path, sha256, type, ...(layout && { layout }),
     route: kind === 'article' && type !== 'image/gif' ? 'media/uploadimg' : permanent,
   }));
   if (kind === 'article') {
@@ -175,8 +181,9 @@ function derive(root, account, { action, target, manifest, recovery, source, id,
   } else if (action === 'update' && kind === 'article') {
     plan.authorMode = source?.restoreCover || !preview.author ? 'preserve' : 'set';
   }
+  if (allowGifTranscode === true) plan.allowGifTranscode = true;
   if (source) {
-    requireThat(action === 'update' && !recovery, '素材复用和封面恢复仅适用于指定草稿更新。');
+    requireThat(!recovery && (!source.restoreCover || action === 'update'), '请核对复用或恢复的操作。');
     plan.source = verifiedSource(root, source, account, target, preview, assets);
   }
   return { preview, plan };
@@ -188,18 +195,23 @@ export async function prepare(root, options) {
   const reuse = options['reuse-from'];
   const restore = options['restore-cover'];
   requireThat([recovery, reuse, restore].filter(value => value != null).length <= 1, '只能选择一种恢复或复用方式。');
+  const reuseBody = options['reuse-body'] === true;
+  requireThat(!reuseBody || reuse !== undefined, '复用正文图时需指定已核验的来源计划。');
   const source = reuse === undefined && restore === undefined ? null :
-    { planSha256: reuse ?? restore, restoreCover: restore !== undefined };
+    { planSha256: reuse ?? restore, restoreCover: restore !== undefined, reuseBody };
   const authorMode = options['clear-author'] === true ? 'clear' : undefined;
-  const { plan, preview } = derive(root, account, { ...options, recovery, source, authorMode, id: randomUUID() }, null);
-  if (plan.target || plan.recovery) {
+  const { plan, preview } = derive(root, account, { ...options, recovery, source, authorMode, id: randomUUID(),
+    allowGifTranscode: options['allow-gif-transcode'] }, null);
+  const comparisons = [];
+  const verifyImage = imageVerifier(root, plan, comparisons);
+  if (plan.target || plan.source || plan.recovery) {
     const client = await openWechat(root, account.fingerprint);
-    if (plan.target) {
+    if (plan.target || plan.source) {
       const { snapshot, urls } = await boundBaseline(client, plan);
       plan.baseline = snapshot;
-      if (plan.source) await verifyImages(client, plan, urls);
+      if (plan.source) await verifyImages(client, plan, urls, verifyImage);
     }
-    if (plan.recovery) await verifyGif(plan.recovery.url, plan.assets[0].sha256);
+    if (plan.recovery) await verifyImage(plan.recovery.url, plan.assets[0]);
   }
   const bytes = json(plan);
   const hash = sha256(bytes);
@@ -208,16 +220,23 @@ export async function prepare(root, options) {
   writeNew(root, planFile(hash), bytes);
   readPlan(root, hash);
   return { planSha256: hash, plan: planFile(hash), account: plan.account, kind: plan.kind,
-    comments: plan.comments, authorMode: plan.authorMode,
+    comments: plan.comments, authorMode: plan.authorMode, sourceDraft: plan.source?.origin,
+    allowGifTranscode: plan.allowGifTranscode, ...(comparisons.length && { comparisons }),
     title: plan.title, action: plan.action, target: plan.target, baseline: plan.baseline, warnings: preview.warnings,
     uploads: plan.assets.map(({ role, route, sha256 }) => ({ role, route, sha256 })) };
 }
 
 async function unchanged(client, plan) {
-  if (!plan.target) return null;
+  if (!plan.target && !plan.source) return null;
   const current = await boundBaseline(client, plan);
   requireThat(digest(current.snapshot) === digest(plan.baseline), '远端基线已变化，请核对差异。');
   return current;
+}
+
+function draftTarget(plan, value) {
+  const target = mediaId(value);
+  requireThat(plan.action !== 'add' || target !== plan.source?.origin, '新建结果与来源草稿编号相同，请只读核实。');
+  return target;
 }
 
 export async function execute(root, options) {
@@ -239,11 +258,13 @@ export async function execute(root, options) {
   if ([preview.cover, ...preview.assets].some(image => image.metadata)) {
     requireThat(options['metadata-reviewed'] === true, '图片含元数据。先核对位置、署名和分享范围，确认可随图上传后再加 --metadata-reviewed。');
   }
+  const comparisons = [];
+  const verifyImage = imageVerifier(root, plan, comparisons);
   const client = await openWechat(root, plan.fingerprint);
   const initial = await unchanged(client, plan);
-  if (plan.recovery) await verifyGif(plan.recovery.url, plan.assets[0].sha256);
+  if (plan.recovery) await verifyImage(plan.recovery.url, plan.assets[0]);
   if (plan.source) {
-    await verifyImages(client, plan, initial.urls);
+    await verifyImages(client, plan, initial.urls, verifyImage);
     await unchanged(client, plan);
     verify();
   }
@@ -251,6 +272,7 @@ export async function execute(root, options) {
   // Claim the project-wide hash before the first write. Never unlink a claim,
   // including on process interruption, lost responses or failed read-back.
   const record = { schemaVersion: 1, planSha256: hash, state: 'claimed', operations: [] };
+  if (plan.allowGifTranscode) record.comparisons = comparisons;
   let revision = sha256(json(record));
   privatePath(root, file);
   try {
@@ -299,32 +321,37 @@ export async function execute(root, options) {
     for (const asset of plan.assets) {
       if (asset.route === 'preserve') continue;
       if (asset.route === 'reuse') {
-        uploads.push(plan.recovery ?? asset);
+        uploads.push(asset.role === 'body' ? plan.recovery ?? { url: initial.urls[asset.sourceIndex] } : asset);
         continue;
       }
       const form = uploadForm(asset, readFileSync(projectPath(root, asset.path)));
       const result = await send({ route: asset.route, sha256: asset.sha256 }, form, data => uploaded(asset, data));
-      if (asset.role === 'body' && asset.type === 'image/gif') await verifyGif(result.url, asset.sha256);
+      if (asset.role === 'body' && asset.type === 'image/gif') await verifyImage(result.url, asset);
       uploads.push(result);
     }
-    const previous = (await unchanged(client, plan))?.item;
+    const current = await unchanged(client, plan);
+    const previous = plan.target ? current.item : null;
     const article = plan.source?.restoreCover
       ? restoreArticle(previous, plan.source.ids[0]) : draftBody(preview, uploads, previous, plan);
     const body = plan.target ? { media_id: plan.target, index: 0, articles: article } : { articles: [article] };
     record.expected = compareFields(article).sha256;
     const write = await send({ route: plan.draft }, body, result => {
-      if (!plan.target) return { mediaId: mediaId(result.media_id) };
+      if (!plan.target) return { mediaId: draftTarget(plan, result.media_id) };
       requireThat(result.errcode === 0, '未能确认草稿更新。');
       return { mediaId: plan.target };
     });
-    record.readBack = await readBack(client, write.mediaId, plan.kind, record.expected, plan.assets, plan.baseline?.bodySha256);
+    record.readBack = await readBack(client, write.mediaId, plan.kind, record.expected, plan.assets, plan.baseline?.bodySha256, verifyImage);
     requireThat(save('verified'), '草稿已写入且回读一致，最终回执未能保存。请只读核实，禁止重放。');
     return { state: record.state, planSha256: hash, target: write.mediaId, receipt: file };
   } catch (error) {
     // Never downgrade a successful read-back or hide the original service error.
-    if (record.readBack || save('stopped')) throw error;
+    if (record.readBack) throw error;
     const reason = error instanceof DraftError || error instanceof ServiceError ? error.message : '操作中断。';
     const confirmed = record.operations.some(op => op.route === plan.draft && op.status === 'succeeded');
+    if (save('stopped')) {
+      if (!confirmed) throw error;
+      throw new DraftError('已确认' + action + '草稿。' + reason + ' 请用 check 只读复核，禁止重放。');
+    }
     throw new DraftError(reason + ' 停止回执未能保存，' + (confirmed ? '已确认' : '未确认') + action + '草稿。请只读核实，禁止重放。');
   }
 }
@@ -332,15 +359,17 @@ export async function execute(root, options) {
 export async function check(root, options) {
   const hash = options['plan-sha256'];
   const plan = readPlan(root, hash);
-  const account = accountFor(root, options.account, plan.fingerprint);
-  requireThat(plan.account === account.account, '账号已变化。');
+  requireThat(['article', 'photos'].includes(plan.kind), '请使用相应载体的只读核对命令。');
+  const account = readAccount(root, options.account, plan);
   const { record } = readReceipt(root, hash);
   const operation = record.operations.at(-1);
   requireThat(operation?.route === plan.draft && hashPattern.test(record.expected),
     '没有可核对的草稿写入记录，请核查素材回执。');
-  const target = mediaId(plan.target ?? operation.mediaId ?? options.target);
+  const target = draftTarget(plan, plan.target ?? operation.mediaId ?? options.target);
   requireThat(options.target === undefined || options.target === target, '草稿目标不符。');
+  const comparisons = [];
+  const verifyImage = imageVerifier(root, plan, comparisons);
   const client = await openWechat(root, account.fingerprint);
-  await readBack(client, target, plan.kind, record.expected, plan.assets, plan.baseline?.bodySha256);
-  return { state: 'matched', target, planSha256: hash };
+  await readBack(client, target, plan.kind, record.expected, plan.assets, plan.baseline?.bodySha256, verifyImage);
+  return { state: 'matched', target, planSha256: hash, ...(comparisons.length && { comparisons }) };
 }

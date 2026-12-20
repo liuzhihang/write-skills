@@ -16,13 +16,42 @@ function media(name, args, input, maxBuffer = 1024 * 1024) {
   return result.stdout;
 }
 
-function read(root, name, pattern, size) {
-  need(typeof name === 'string' && !sensitive(name) && pattern.test(name) &&
-    !name.split('/').some(part => !part || part.startsWith('.')), '请提供项目内的普通媒体或清单文件。');
+function fileBytes(root, name, size, privateFile) {
   const file = projectPath(root, name);
-  const stat = fs.statSync(file);
+  const stat = fs.lstatSync(file);
   need(stat.isFile() && stat.size > 0 && stat.size <= size, '请核对输入大小。');
+  if (privateFile) {
+    assertGitPrivate(file);
+    need(stat.uid === process.getuid() && !(stat.mode & 0o077), '请核对生产文件的所有者和私有权限。');
+  }
   return fs.readFileSync(file);
+}
+
+function read(root, name, pattern, size) {
+  need(typeof name === 'string' && !sensitive(name) && pattern.test(name), '请核对媒体或清单类型。');
+  // Only accept the private production manifest and its numbered WAV takes.
+  const match = /^\.write\/publishing\/production-audio\/([a-f0-9]{64})\/(audio\.json|([1-9]\d?|100)\.wav)$/.exec(name);
+  if (!match) {
+    need(!name.split('/').some(part => !part || part.startsWith('.')), '请提供项目内的普通媒体或清单文件。');
+    return fileBytes(root, name, size, false);
+  }
+  const [, planHash, , index] = match;
+  const dir = '.write/publishing/production/' + planHash + '/';
+  need(!fs.existsSync(projectPath(root, dir + 'failure.json')), '生产批次已中止。');
+  const results = JSON.parse(fileBytes(root, dir + 'results.json', 256 * 1024, true));
+  const claimBytes = fileBytes(root, dir + 'claim.json', 256 * 1024, true);
+  const claim = JSON.parse(claimBytes);
+  need(results.claimHash === sha256(claimBytes) && claim.planHash === planHash &&
+    sha256(json(claim.plan)) === planHash && claim.plan.selection.projectHash === sha256(root) &&
+    claim.plan.outputDir === '.write/publishing/production-audio' && results.records.length === claim.plan.calls &&
+    results.records.every((record, i) => record.requestId === claim.requestIds[i] &&
+      record.id === claim.plan.inventory[i].id && record.ttsHash === claim.plan.inventory[i].ttsHash),
+    '请核对原项目、生产计划与领取记录。');
+  const bytes = fileBytes(root, name, size, true);
+  const expected = index ? results.records[Number(index) - 1]?.wavHash : results.manifestHash;
+  need(results.planHash === planHash && results.manifest === path.posix.dirname(name) + '/audio.json' &&
+    sha256(bytes) === expected, '生产清单或音轨散列不符。');
+  return bytes;
 }
 
 function take(root, file) {
@@ -248,15 +277,13 @@ function encode(dir, { plan, images, audio }, out) {
 }
 
 export function gifSeconds(video, packets, plan) {
-  let seconds = Number(video?.duration);
-  // GIF demuxers may omit stream duration or return zero. Require each
-  // packet's real presentation time and delay instead of trusting frame count.
+  need(packets?.length === plan.frames && packets.every((packet, i) =>
+    Math.abs(Number(packet.pts_time) - i / plan.fps) < 0.001 &&
+    Math.abs(Number(packet.duration_time) - 1 / plan.fps) < 0.001), 'GIF 逐帧时间与计划不符。');
+  const seconds = Number(video?.duration);
   if (video?.duration == null || video.duration === 'N/A' || seconds === 0) {
-    need(packets?.length === plan.frames && packets.every((packet, i) =>
-      Math.abs(Number(packet.pts_time) - i / plan.fps) < 0.001 &&
-      Math.abs(Number(packet.duration_time) - 1 / plan.fps) < 0.001), 'GIF 逐帧时间与计划不符。');
     const last = packets.at(-1);
-    seconds = Math.round((Number(last.pts_time) + Number(last.duration_time)) * 1000) / 1000;
+    return Math.round((Number(last.pts_time) + Number(last.duration_time)) * 1000) / 1000;
   }
   return seconds;
 }
@@ -264,9 +291,11 @@ export function gifSeconds(video, packets, plan) {
 function inspect(file, plan) {
   const input = ['-protocol_whitelist','file','-f',plan.format === 'gif' ? 'gif' : 'mov','-i',file];
   const gif = plan.format === 'gif';
-  const extra = gif ? ['-show_packets','-show_entries','packet=pts_time,duration_time:stream'] : [];
-  const { streams, packets } = JSON.parse(media('ffprobe',
-    [...input, '-count_frames', '-show_streams', ...extra, '-of','json']));
+  const extra = gif ? ['-show_packets','-show_entries','packet=pts_time,duration_time:stream'] :
+    ['-show_frames','-show_entries','frame=media_type,pts_time:stream'];
+  // Ten minutes can contain 18,000 video frames and over 28,000 AAC frames.
+  const { streams, packets, frames } = JSON.parse(media('ffprobe',
+    [...input, '-count_frames', '-show_streams', ...extra, '-of','json=compact=1'], undefined, 8 * 1024 * 1024));
   const video = streams.find(s => s.codec_type === 'video');
   const audio = streams.find(s => s.codec_type === 'audio');
   const sub = streams.find(s => s.codec_type === 'subtitle');
@@ -277,6 +306,13 @@ function inspect(file, plan) {
     Math.abs(seconds - plan.frames / plan.fps) < 0.001 &&
     (plan.format === 'gif' || (video.pix_fmt === 'yuv420p' && video.avg_frame_rate === plan.fps + '/1')),
   '视频轨、画幅、帧率、帧数或时长有差异。');
+  if (!gif) {
+    const pictures = frames.filter(frame => frame.media_type === 'video');
+    need(pictures.length === plan.frames && pictures.every((frame, i) =>
+      Math.abs(Number(frame.pts_time) - i / plan.fps) < 0.001), '视频逐帧时间与计划不符。');
+    if (plan.audio) need(Math.abs(Number(frames.find(frame => frame.media_type === 'audio')?.pts_time)) < 0.001,
+      '音轨起点与计划不符。');
+  }
   if (plan.audio) need(audio?.codec_name === 'aac' && audio.sample_rate === '48000' && audio.channels === 1 &&
     Math.abs(Number(audio.duration) - plan.samples / 48000) <= 1 / plan.fps, '请核实音轨格式和长度。');
   if (plan.captions.length) {

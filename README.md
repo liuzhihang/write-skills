@@ -9,7 +9,7 @@
 
 > 请从 https://github.com/liuzhihang/write-skills/releases/latest 下载正式版，核对同版 SHA256SUMS，按包内 docs/install.md 给当前项目安装六个核心 Skill。已有安装先检查，不覆盖手改。装好后告诉我怎么用。
 
-[安装和升级](docs/install.md) · [查看四种公众号排版](docs/themes.md) · [下载 v0.5.0](https://github.com/liuzhihang/write-skills/releases/tag/v0.5.0)
+[安装和升级](docs/install.md) · [查看四种公众号排版](docs/themes.md) · [下载 v0.6.0](https://github.com/liuzhihang/write-skills/releases/tag/v0.6.0)
 
 **贴图示例 · 哪些 Harness 设计可能拖累 Agent？**
 
@@ -48,7 +48,7 @@
 | `write-archive` | 哪些作品确认还没发？ |
 | `write-publish` | 对比微信的简约和技术博客主题，只看效果 |
 
-[预览和发布](docs/guide.md#预览和发布)还能准备站点副本和社媒发布单。微信公众号支持按授权写入草稿箱。需要正式配音、字幕、动画或短循环时，再[加装 `write-video`](docs/install.md#加装视频)。可直接用已有录音，制作新录音时沿用获准的项目服务。加装扩展不会下载视频工程依赖。
+[预览和发布](docs/guide.md#预览和发布)还能准备站点副本和社媒发布单。公众号支持长图滚动、图片边框和复用已核实的素材，写入草稿前先核对授权。需要正式配音、字幕、动画或短循环时，再[加装 `write-video`](docs/install.md#加装视频)。可直接用已有录音，也能在选音通过并另行授权后用豆包录制口播。加装扩展不会下载视频工程依赖。
 
 ## 文件放在哪里
 

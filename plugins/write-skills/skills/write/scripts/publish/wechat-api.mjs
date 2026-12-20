@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { assertEquivalentGif } from '../lib/gif-equivalence.mjs';
 import { readAnimatedGif } from '../lib/animated-gif.mjs';
 import { sha256 } from '../lib/paths.mjs';
 import { sensitive } from '../lib/text.mjs';
@@ -78,19 +78,48 @@ function cdn(value) {
   return value.replace(/^http:/, 'https:');
 }
 
-export async function verifyGif(url, expected) {
-  const response = await fetch(cdn(url), { redirect: 'error', signal: AbortSignal.timeout(20000) });
+// The URL must come from a live, verified draft or an acknowledged upload.
+// Never retain a redirect target, a response body or a signed address.
+async function downloadImage(url, asset, mismatch) {
+  const response = await fetch(cdn(url), { redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(20000) });
   const limit = 10 * 1024 * 1024;
-  requireThat(response.status === 200 && /^image\/gif(?:;|$)/i.test(response.headers.get('content-type')) &&
-    Number(response.headers.get('content-length')) <= limit);
-  const hash = createHash('sha256');
+  const length = response.headers.get('content-length');
+  requireThat(response.status === 200 && !response.redirected && response.body,
+    '微信图片 CDN 未返回图片，请只读核实。');
+  requireThat(response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === asset.type &&
+    (length === null || (/^\d+$/.test(length) && +length <= limit)), mismatch);
+  const chunks = [];
   let size = 0;
   for await (const part of response.body) {
-    size += part.length;
-    requireThat(size <= limit);
-    hash.update(part);
+    size += part.byteLength;
+    requireThat(size <= limit, mismatch);
+    chunks.push(part);
   }
-  requireThat(hash.digest('hex') === expected, '微信 GIF 与原件不同，需人工核对转码或素材变化。');
+  requireThat(size && (length === null || +length === size), '微信图片 CDN 下载不完整，请只读核实。');
+  return Buffer.concat(chunks);
+}
+
+export async function verifyCdnImage(url, asset, original, comparisons = []) {
+  const mismatch = asset.type === 'image/gif' ? '微信 GIF 与原件不同，请核对转码与动图。' : '微信正文图与原件不符。';
+  let bytes;
+  try { bytes = await downloadImage(url, asset, mismatch); }
+  catch (error) {
+    if (error instanceof DraftError) throw error;
+    throw new DraftError('微信图片 CDN 下载中断或发生跳转，请只读核实。');
+  }
+  const current = sha256(bytes);
+  if (current === asset.sha256) return;
+  requireThat(asset.type === 'image/gif' && original, mismatch);
+  // Always download again. Only a completed comparison of the very same
+  // byte pair during this operation can avoid another decode.
+  if (comparisons.some(row => row.original === asset.sha256 && row.remote === current)) return;
+  try {
+    const { remote, comparison } = assertEquivalentGif(original, bytes);
+    return { original: asset.sha256, remote: remote.sha256, frames: remote.frames,
+      method: comparison.method, width: comparison.width, height: comparison.height };
+  } catch {
+    throw new DraftError(mismatch);
+  }
 }
 
 export const permanent = 'material/add_material?type=image';
@@ -260,12 +289,56 @@ export function compareFields(item) {
   return { sha256: digest(fields), urls, hasCoverInfo: Boolean(fields.cover_info) };
 }
 
-export async function readBack(client, target, kind, expected, assets, bodySha256) {
+// Compare effective declarations at the expected image position. WeChat may
+// discard data attributes or reformat whitespace without altering the layout.
+function styles(tag) {
+  const style = [...tag.matchAll(/\s([\w:-]+)\s*=\s*(["'])(.*?)\2/gs)].filter(m => m[1].toLowerCase() === 'style');
+  if (style.length !== 1) return {};
+  const css = Object.create(null);
+  for (const field of style[0][3].toLowerCase().split(';')) {
+    const [name, value] = field.trim().split(/\s*:\s*/, 2);
+    if (!name) continue;
+    if (!value || /!|\/\*/.test(value)) return {};
+    // Later shorthand/longhand declarations can cancel the checked style.
+    if (name === 'overflow') delete css['overflow-y'];
+    if (name.startsWith('border-') && name !== 'border-radius') delete css.border;
+    css[name] = value;
+  }
+  return css;
+}
+
+export function verifyLayouts(html, assets) {
+  if (!assets.some(a => a.layout)) return;
+  const images = [...html.matchAll(/<img\b[^<>]*>/gi)];
+  const mismatch = '草稿回读的特殊排版与预览不一致，请在编辑器中核实。';
+  for (const [i, { layout }] of assets.entries()) {
+    if (!layout) continue;
+    const image = images[i];
+    requireThat(image, mismatch);
+    if (layout === 'frame-image') {
+      const css = styles(image[0]);
+      requireThat(/^1px\s+solid\s+(?:#e8e8e8|rgb\(\s*232,\s*232,\s*232\s*\))$/.test(css.border)
+        && css['box-sizing'] === 'border-box' && css.display !== 'none', mismatch);
+    } else {
+      const before = html.slice(0, image.index).trimEnd();
+      const parent = before.slice(before.lastIndexOf('<'));
+      const after = html.slice(image.index + image[0].length);
+      const css = styles(parent);
+      requireThat(layout === 'scroll-image' && /^<span\b[^<>]*>$/i.test(parent) && /^\s*<\/span\s*>/i.test(after)
+        && css.display === 'block' && css['max-height'] === '340px' && css['overflow-y'] === 'auto' && css['overflow-x'] === 'hidden', mismatch);
+    }
+  }
+}
+
+export async function readBack(client, target, kind, expected, assets, bodySha256, verifyImage = verifyCdnImage) {
   const item = await getDraft(client, target, kind);
   const actual = compareFields(item);
   requireThat(actual.sha256 === expected && (bodySha256 === undefined || digest(item.content) === bodySha256), '草稿回读与计划不一致，请只读核实。');
+  verifyLayouts(item.content, assets);
   for (const [i, asset] of assets.entries()) {
-    if (asset.role === 'body' && asset.type === 'image/gif') await verifyGif(actual.urls[i], asset.sha256);
+    if (asset.role === 'body' && (asset.type === 'image/gif' || asset.route === 'reuse')) {
+      await verifyImage(actual.urls[i], asset);
+    }
   }
   return actual.sha256;
 }

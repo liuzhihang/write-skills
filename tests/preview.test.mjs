@@ -452,3 +452,80 @@ test('普通预览提示未忽略缓存并保护已跟踪目标，不修改项�
   put('.gitignore', '/.tmp/write-skills/\n');
   assert.ok(!render().warnings.some(s => s.includes('忽略')));
 });
+
+test('文章窗口与边框绑定逐张素材，预览和发送使用同一份正文', async t => {
+  const { root, put, read, file } = setup(t);
+  const { draftBody } = await import('../plugins/write-skills/skills/write/scripts/publish/wechat-api.mjs');
+  const note = '# 观察\n\n' + prose + '\n\n![长图](./long.png)\n\n![细节](detail.png)';
+  put(options.source, note);
+  for (const name of ['long.png', 'detail.png']) put('works/demo/' + name, png);
+  const flags = { scrollImage: 'long.png', frameImages: true };
+  const temp = createPreview(root, { ...options, ...flags, accepted: false });
+  const plain = createPreview(root, { ...options, accepted: false });
+  assert.notEqual(plain.preview, temp.preview);
+  assert.doesNotMatch(read(plain.preview), /data-write-layout/);
+  assert.match(read(temp.preview), /max-height:340px;overflow-y:auto;overflow-x:hidden"><img src="data:image\/png/);
+  const formal = createPreview(root, { ...options, ...flags });
+  const checked = verifyPreview(root, formal.manifest);
+  assert.deepEqual(checked.assets.map(a => [a.layout, a.source, a.sha256]), [
+    ['scroll-image', 'works/demo/long.png', sha256(png)], ['frame-image', 'works/demo/detail.png', sha256(png)]
+  ]);
+  assert.match(checked.html, /aria-label="长图" data-write-layout="scroll-image"[^>]*><img src="media\/01.png"[^>]*><\/span>/);
+  assert.match(checked.html, /src="media\/02.png" alt="细节" data-write-layout="frame-image"[^>]*border:1px solid/);
+  assert.ok(read(formal.preview).includes(checked.html));
+  assert.equal(checked.cover.layout, undefined);
+  // Offline construction only. The upload addresses are placeholders for the two images.
+  const uploads = ['long', 'detail'].map(id => ({ url: 'https://mmbiz.qpic.cn/' + id }));
+  uploads.push({ mediaId: 'placeholder-cover-id' });
+  const draft = draftBody(checked, uploads, null, {});
+  assert.equal(draft.content, checked.html.replace('media/01.png', uploads[0].url).replace('media/02.png', uploads[1].url));
+  assert.throws(() => draftBody({ ...checked, assets: [...checked.assets].reverse() }, uploads, null, {}));
+  const body = path.join(path.dirname(formal.manifest), 'body.html');
+  put(body, checked.html.replace('overflow-y:auto', 'overflow-y:hidden'));
+  assert.throws(() => verifyPreview(root, formal.manifest));
+  assert.match(read(body), /overflow-y:hidden/);
+  put(body, checked.html);
+  put(options.source, note.replace('long.png', 'detail.png'));
+  assert.throws(() => verifyPreview(root, formal.manifest));
+  put(options.source, note);
+  const forged = JSON.parse(read(formal.manifest));
+  delete forged.scrollImage;
+  delete forged.assets[0].layout;
+  const bytes = JSON.stringify(forged, null, 2) + '\n';
+  const forgedDir = '.write/publishing/previews/' + sha256(bytes);
+  fs.cpSync(file(path.dirname(formal.manifest)), file(forgedDir), { recursive: true });
+  put(forgedDir + '/manifest.json', bytes);
+  assert.throws(() => verifyPreview(root, forgedDir + '/manifest.json'));
+  assert.throws(() => createPreview(root, { ...options, ...flags, themeSha256: '0'.repeat(64) }), /散列/);
+});
+
+test('特殊排版拒绝图组、GIF、缺图、重复、未命中和非独立图片', t => {
+  const { root, put, file } = setup(t);
+  put('works/demo/one.png', png);
+  for (const accepted of [false, true]) {
+    const render = (flags, body) => {
+      if (body) put(options.source, '# 观察\n\n' + prose + '\n\n' + body);
+      return createPreview(root, { ...options, accepted, ...flags });
+    };
+    for (const [flags, body] of [
+      [{ kind:'photos', frameImages:true }, '图集'],
+      [{ scrollImage:'loop.gif' }, '![动图](loop.gif)'],
+      [{ frameImages:true }, '![动图](loop.gif)'],
+      [{ frameImages:true }, '![缺图](missing.png)'],
+      [{ frameImages:true }, '缺少图片'],
+      [{ scrollImage:'cover.png' }, '![另图](one.png)'],
+      [{ frameImages:true, scrollImage:'one.png' }, '![唯一](one.png)'],
+      [{ scrollImage:'one.png' }, '![第一](one.png)\n\n![第二](./one.png)'],
+      [{ frameImages:true }, '![第一](one.png)\n\n![第二](./one.png)'],
+      [{ scrollImage:'one.png' }, '内文 ![内联图](one.png)'],
+      [{ frameImages:true }, '<img src="one.png">']
+    ]) assert.throws(() => render(flags, body));
+  }
+  for (const flags of [['--frame-images', '--frame-images'], ['--scroll-image', 'one.png', '--scroll-image', 'one.png']]) {
+    const run = spawnSync(process.execPath, [cli, 'article', '--project-root', root, '--source', options.source, ...flags], { encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /一次/);
+  }
+  assert.equal(fs.existsSync(file('.write')), false);
+  assert.equal(fs.existsSync(file('.tmp')), false);
+});

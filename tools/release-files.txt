@@ -85,6 +85,7 @@ plugins/write-skills/skills/write/references/preview/render-rules.md
 plugins/write-skills/skills/write/references/project-layout.md
 plugins/write-skills/skills/write/references/publish/article-draft-update.md
 plugins/write-skills/skills/write/references/publish/publications.md
+plugins/write-skills/skills/write/references/publish/video-material.md
 plugins/write-skills/skills/write/references/services.md
 plugins/write-skills/skills/write/references/styles.md
 plugins/write-skills/skills/write/references/user-preferences.md
@@ -95,6 +96,7 @@ plugins/write-skills/skills/write/scripts/channels/audio.mjs
 plugins/write-skills/skills/write/scripts/channels/audition.mjs
 plugins/write-skills/skills/write/scripts/lib/animated-gif.mjs
 plugins/write-skills/skills/write/scripts/lib/article-digest.mjs
+plugins/write-skills/skills/write/scripts/lib/gif-equivalence.mjs
 plugins/write-skills/skills/write/scripts/lib/paths.mjs
 plugins/write-skills/skills/write/scripts/lib/progress.mjs
 plugins/write-skills/skills/write/scripts/lib/services.mjs
@@ -113,6 +115,8 @@ plugins/write-skills/skills/write/scripts/preview/render.mjs
 plugins/write-skills/skills/write/scripts/preview/theme.mjs
 plugins/write-skills/skills/write/scripts/preview/validate-theme.mjs
 plugins/write-skills/skills/write/scripts/publish/drafts.mjs
+plugins/write-skills/skills/write/scripts/publish/records.mjs
+plugins/write-skills/skills/write/scripts/publish/video-material.mjs
 plugins/write-skills/skills/write/scripts/publish/wechat-api.mjs
 plugins/write-skills/skills/write/scripts/publish/wechat.mjs
 plugins/write-skills/skills/write/scripts/services/inspect.mjs
@@ -135,14 +139,17 @@ plugins/write-video/skills/write-video/scripts/lib/services.mjs
 plugins/write-video/skills/write-video/scripts/lib/text.mjs
 plugins/write-video/skills/write-video/scripts/maintenance/manage.mjs
 plugins/write-video/skills/write-video/scripts/maintenance/verify.mjs
+plugins/write-video/skills/write-video/scripts/production.mjs
 plugins/write-video/skills/write-video/scripts/selection.mjs
 plugins/write-video/skills/write-video/scripts/video.mjs
 tests/animated-gif.test.mjs
 tests/audition-handoff.test.mjs
 tests/catalog.test.mjs
+tests/gif-equivalence.test.mjs
 tests/photos.test.mjs
 tests/preferences.test.mjs
 tests/preview.test.mjs
+tests/production.test.mjs
 tests/publish.test.mjs
 tests/scene.test.mjs
 tests/services.test.mjs
@@ -152,6 +159,7 @@ tests/test_install.py
 tests/test_units.py
 tests/themes.test.mjs
 tests/tts.test.mjs
+tests/video-material.test.mjs
 tests/video.test.mjs
 tools/release-files.txt
 tools/release.py

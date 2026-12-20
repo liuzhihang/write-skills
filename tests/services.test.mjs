@@ -318,3 +318,22 @@ test('只读 CLI 从其他目录工作，拒绝旧操作和重复参数，成功
     for (const value of [secret, key, app]) assert.ok(!(invalid.stderr + invalid.stdout).includes(value));
   }
 });
+
+test('成批检查同目录的生产文件，缺忽略规则、越界或已被跟踪的任一项均拦截', t => {
+  const { root, local, home } = setup(t);
+  const git = (...args) => execFileSync('git', args, { cwd: root });
+  const files = ['01.wav', '第 2 段.wav', '检验\n副本.wav'].map(f => local + '/' + f);
+  for (const bad of [[], [files[0], 'relative'], [files[1], home + '/outside.wav']]) {
+    assert.throws(() => assertGitPrivate(bad), blocked);
+  }
+  assertGitPrivate(files);
+  git('init', '-q');
+  fs.writeFileSync(root + '/.gitignore', '/.write/*.wav\n!/.write/第 2 段.wav\n');
+  assert.throws(() => assertGitPrivate(files), blocked);
+  fs.writeFileSync(root + '/.gitignore', '/.write/\n');
+  assertGitPrivate(files);
+  assertGitPrivate(files.map(file => file.replace('/.write/', '/.write/future/')));
+  privateWrite(files[1], 'offline fixture');
+  git('add', '-f', '--', files[1]);
+  assert.throws(() => assertGitPrivate(files), blocked);
+});

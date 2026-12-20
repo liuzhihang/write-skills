@@ -13,6 +13,11 @@ function need(ok, message) {
 // The reviewed lock and the project voice decision are independent evidence.
 // This entry never imports, selects, claims, or requests a recording.
 export async function verifySelection(options) {
+  return (await selectionEvidence(options)).report;
+}
+
+// Production also needs the verified inventory to reject reuse of any audition clip.
+export async function selectionEvidence(options) {
   const root = projectRoot(options['project-root']);
   const { spec, plan, 'reviewed-lock': lockHash, approval, 'approval-hash': approvalHash } = options;
   need(/^[a-f0-9]{64}$/.test(lockHash), '缺少原始双设备评分锁。');
@@ -33,7 +38,7 @@ export async function verifySelection(options) {
     rawHash: selected.rawHash, wavHash: selected.wavHash
   };
   const report = { selection, origin: selected.origin, production: 'pending', providerCallAuthorized: false };
-  if (approval === undefined && approvalHash === undefined) return report;
+  if (approval === undefined && approvalHash === undefined) return { report, proof };
   const privateDir = '.write/publishing/video-approvals/';
   const relative = typeof approval === 'string' && approval.startsWith(privateDir)
     ? approval.slice(privateDir.length) : approval;
@@ -52,7 +57,7 @@ export async function verifySelection(options) {
   need(record.schemaVersion === 1 && record.productionRightsConfirmed === true && record.voiceApproved === true &&
     record.provenanceChecked === true && record.scope === 'production' &&
     isDeepStrictEqual(record.selection, selection), '使用权、来源、生产批准或选音对象不符。');
-  return { ...report, production: 'verified-record', approvalHash };
+  return { report: { ...report, production: 'verified-record', approvalHash }, proof };
 }
 
 if (isMain(import.meta.url)) {

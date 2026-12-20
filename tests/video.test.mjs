@@ -170,7 +170,9 @@ test('无声循环能解码，拒绝错序、超时字幕、链接、越界、�
     assert.equal(gifSeconds({ duration }, packets, expected), 1.4);
   }
   packets[3].duration_time = '0.200000';
-  assert.throws(() => gifSeconds({}, packets, expected), /逐帧时间/);
+  for (const duration of [undefined, '1.400000']) {
+    assert.throws(() => gifSeconds({ duration }, packets, expected), /逐帧时间/);
+  }
   assert.equal(result.frames, 14);
   assert.equal(result.audio, null);
   assert.deepEqual(run('qa', { plan, 'video-hash': result.videoHash }), result);
@@ -300,4 +302,64 @@ test('AAC 不整除视频帧和音频帧的主轨按真实采样数验收', t =>
     assert.equal(rendered.audio, 'aac');
     assert.equal(rendered.frames, Math.ceil(samples / 1600));
   }
+});
+
+test('总帧数和总时长相同的 MP4 仍须逐帧对齐，音轨须从零开始', t => {
+  if (!available(t)) return;
+  const { root, source, save, run } = fixture(t);
+  source('color=c=red:size=60x80','first.png');
+  source('sine=frequency=320:sample_rate=48000:duration=1','tone.wav');
+  save('video.json', { schemaVersion: 1, format: 'mp4', audio: 'tone.wav', pages: params.pages.slice(0,1) });
+  const { planHash: plan } = run('plan');
+  const result = run('render', { plan });
+  const target = path.join(root, result.output), original = path.join(root, 'original.mp4');
+  fs.renameSync(target, original);
+  // Shift one interior presentation timestamp by 1/120 s. Stream durations,
+  // frame count, average frame rate and both endpoints remain the same.
+  for (const [args, reason] of [
+    [['-map','0:v','-map','0:a','-bsf:v','setts=pts=PTS+if(eq(PTS\\,round(0.1/TB))\\,round(1/(120*TB))\\,0)'], /逐帧时间/],
+    [['-itsoffset','0.12','-i',original,'-map','0:v','-map','1:a'], /音轨起点/]
+  ]) {
+    const changed = runTool('ffmpeg', ['-v','error','-y','-i',original,...args,'-c','copy',target]);
+    assert.equal(changed.status, 0, changed.stderr.toString());
+    const hash = sha256(fs.readFileSync(target));
+    assert.throws(() => run('qa', { plan, 'video-hash': hash }), reason);
+    assert.equal(sha256(fs.readFileSync(target)), hash);
+  }
+  save('video.json', { schemaVersion: 1, format: 'mp4', endMs: 100, pages: params.pages.slice(0,1) });
+  const silent = run('render', { plan: run('plan').planHash });
+  assert.equal(silent.audio, null);
+  assert.equal(silent.frames, 3);
+  assert.equal(silent.humanReview, 'pending');
+});
+
+test('长音轨先移除临时文件名，部分写入可接续，无法继续时关闭文件', t => {
+  if (!available(t)) return;
+  const input = Buffer.alloc(20 * 48000 * 3);
+  for (let i = 0; i < input.length; i++) input[i] = i % 251;
+  const convert = () => runTool('ffmpeg', ['-v','error','-xerror','-protocol_whitelist','pipe',
+    '-f','s24le','-ar','48000','-ac','1','-i','pipe:0','-f','s24le','pipe:1'], {
+    input, maxBuffer: input.length + 1024, timeout: 5000
+  });
+  const write = fs.writeSync;
+  let descriptor, stalled = false;
+  t.mock.method(fs, 'writeSync', (fd, bytes, ...args) => {
+    if (bytes === input) {
+      descriptor = fd;
+      const stat = fs.fstatSync(fd);
+      assert.equal(stat.nlink, 0);
+      assert.equal(stat.mode & 0o077, 0);
+      if (stalled) return 0;
+      args[1] = Math.min(65536, args[1]);
+    }
+    return write(fd, bytes, ...args);
+  });
+  const result = convert();
+  assert.equal(result.status, 0);
+  assert.ok(result.stdout.equals(input));
+  assert.throws(() => fs.fstatSync(descriptor), { code: 'EBADF' });
+  descriptor = undefined;
+  stalled = true;
+  assert.throws(convert, /临时/);
+  assert.throws(() => fs.fstatSync(descriptor), { code: 'EBADF' });
 });

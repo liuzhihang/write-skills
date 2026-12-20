@@ -752,9 +752,12 @@ test('legacy verified receipts require the unchanged configuration fingerprint',
   write('.write/publishing/plans/' + hash + '.json', bytes);
   write('.write/publishing/receipts/' + hash + '.json', JSON.stringify({ ...JSON.parse(receipt(first)), planSha256: hash }));
   const options = { ...add, action: 'update', target: state.target, 'reuse-from': hash };
+  const read = () => check(root, { account, 'plan-sha256': hash });
+  assert.equal((await read()).state, 'matched');
   assert.ok((await prepare(root, options)).uploads.every(asset => asset.route === 'reuse'));
   appendFileSync(join(root, '.write/.env'), '\n# formatting only');
   const calls = state.calls.length;
+  await assert.rejects(read());
   await assert.rejects(prepare(root, { ...options, 'service-fingerprint': inspectService(root, 'wechat').fingerprint }),
     /完整 verified/);
   assert.equal(state.calls.length, calls);
@@ -906,12 +909,14 @@ test('恢复封面先核对当前正文 GIF，准备和写前均拒绝转码或�
   await assert.rejects(exec(plan), /GIF/);
   state.cdnResponse = undefined;
   state.cdnDown = true;
-  await assert.rejects(exec(plan), /offline/);
+  await assert.rejects(exec(plan), /CDN.*只读/);
   assert.throws(() => receipt(plan), { code: 'ENOENT' });
   assert.deepEqual(state.writes, []);
   state.cdnDown = false;
   state.onRequest = route => { if (route === 'draft/update') state.cdnDown = true; };
-  await assert.rejects(exec(plan), /offline/);
+  await assert.rejects(exec(plan), /已确认更新.*CDN.*check/);
+  state.cdnDown = false;
+  assert.equal((await check(root, { account, 'plan-sha256': plan.planSha256 })).state, 'matched');
   assert.equal(JSON.parse(receipt(plan)).state, 'stopped');
   await assert.rejects(exec(plan), /禁止重放/);
   assert.deepEqual(state.writes, ['draft/update']);
@@ -932,4 +937,230 @@ test('普通文章更新可复用封面，响应丢失只读复核，不自动�
   await assert.rejects(exec(update), /禁止重放/);
   assert.equal(receipt(update), saved);
   assert.deepEqual(state.writes, ['media/uploadimg', 'draft/update']);
+});
+
+for (const layout of ['scroll-image', 'frame-image']) {
+  test(layout + ' survives URL substitution and must still work in the returned draft', async t => {
+    const { root, add, state, preview, exec, receipt } = fixture(t, 'article');
+    const scroll = layout === 'scroll-image';
+    const manifest = preview('图解', '', scroll ? { scrollImage: 'image.png' } : { frameImages: true });
+    const first = await prepare(root, { ...add, manifest });
+    await exec(first);
+    const html = state.remote.content;
+    const style = scroll ? 'overflow-y:auto' : 'border:1px solid';
+    assert.ok(html.includes(style));
+    assert.match(html, /<img src="https:\/\/mmbiz\.qpic\.cn/);
+    const read = () => check(root, { account, 'plan-sha256': first.planSha256 });
+    state.remote.content = html.replace(style, 'opacity:1').replace('alt="', 'alt="' + style);
+    await assert.rejects(read(), /排版/);
+    state.remote.content = html.replace(scroll ? 'overflow-x:hidden' : 'border-radius:8px',
+      scroll ? 'overflow-x:hidden;overflow:hidden' : 'border-radius:8px;border-style:none');
+    await assert.rejects(read(), /排版/);
+    state.remote.content = html.replace(style, scroll ? 'overflow-y: auto' : 'border: 1px solid');
+    assert.equal((await read()).state, 'matched');
+    let strip = false;
+    state.onRequest = route => {
+      if (route === 'draft/add') strip = true;
+      if (strip && route === 'draft/get') state.remote.content = state.remote.content.replace(style, 'opacity:1');
+    };
+    const second = await prepare(root, { ...add, manifest });
+    await assert.rejects(exec(second), /排版/);
+    assert.equal(JSON.parse(receipt(second)).state, 'stopped');
+    await assert.rejects(exec(second), /禁止重放/);
+  });
+}
+
+test('opted-in body reuse checks the source draft, downloads the actual image and does not reupload', async t => {
+  const { root, add, state, preview, exec, receipt, write } = fixture(t, 'article');
+  const first = await prepare(root, add);
+  await exec(first);
+  const saved = receipt(first);
+  const original = state.remote.content.match(/<img src="([^"]+)"/)[1];
+  const previous = state.target;
+  const options = { ...add, 'reuse-body': true, 'reuse-from': first.planSha256, manifest: preview('图解') };
+  const reads = [];
+  state.cdnResponse = url => {
+    reads.push(url);
+    return new Response(png(55), { headers: { 'Content-Type': 'image/png' } });
+  };
+  const proposed = await prepare(root, options);
+  assert.equal(proposed.action, 'add');
+  assert.equal(proposed.target, null);
+  assert.deepEqual(proposed.uploads.map(i => i.route), ['reuse', 'reuse']);
+  assert.ok(!readFileSync(join(root, proposed.plan), 'utf8').includes('https://'));
+  assert.deepEqual(reads, [original]);
+  state.writes.length = 0;
+  state.onRequest = route => { if (route === 'draft/add') state.target = id(); };
+  const result = await exec(proposed);
+  assert.notEqual(result.target, previous);
+  assert.deepEqual(state.writes, ['draft/add']);
+  assert.ok(reads.length >= 3 && reads.every(url => url === original));
+  assert.equal(receipt(first), saved);
+  assert.ok(state.remote.content.includes(original));
+  state.writes.length = 0;
+  write('works/article/demo/cover.png', png(71));
+  const next = await prepare(root, { ...options, manifest: preview('图解二'), 'reuse-from': proposed.planSha256,
+    action: 'update', target: result.target });
+  assert.deepEqual(next.uploads.map(i => i.route), ['reuse', 'material/add_material?type=image']);
+  await exec(next);
+  assert.deepEqual(state.writes, ['material/add_material', 'draft/update']);
+});
+
+test('body or source drift never degrades to upload and the old receipt stays untouched', async t => {
+  const { root, add, state, preview, exec, receipt, write } = fixture(t, 'article');
+  const first = await prepare(root, add);
+  await exec(first);
+  state.writes.length = 0;
+  const opts = { ...add, 'reuse-body': true, 'reuse-from': first.planSha256, manifest: preview('图解') };
+  const correct = () => new Response(png(55), { headers: { 'Content-Type': 'image/png' } });
+  state.cdnResponse = correct;
+  const pending = await prepare(root, opts);
+  for (const bad of [
+    () => new Response(png(), { headers: { 'Content-Type': 'image/png' } }),
+    () => new Response(png(55), { headers: { 'Content-Type': 'image/jpeg' } }),
+    () => new Response(png(55), { headers: { 'Content-Type': 'image/png', 'Content-Length': '11' } }),
+    () => new Response(null, { status: 302, headers: { Location: 'https://example.org' } }),
+  ]) {
+    state.cdnResponse = bad;
+    await assert.rejects(prepare(root, opts));
+    await assert.rejects(exec(pending));
+  }
+  state.cdnResponse = correct;
+  state.drift = true;
+  await assert.rejects(exec(pending), /基线/);
+  state.drift = false;
+  const saved = receipt(first);
+  write('.write/publishing/receipts/' + first.planSha256 + '.json', saved + ' ');
+  await assert.rejects(exec(pending), /已变化/);
+  assert.throws(() => receipt(pending), { code: 'ENOENT' });
+  assert.deepEqual(state.writes, []);
+});
+
+test('new photo drafts reuse only the expressly selected verified source in the same account', async t => {
+  const { root, state, add, exec, preview, receipt, write } = fixture(t, 'photos');
+  const first = await prepare(root, add);
+  await exec(first);
+  const original = state.target, originalReceipt = receipt(first);
+  state.writes.length = 0;
+  write('works/photos/demo/02.png', png(73));
+  const options = { ...add, 'reuse-from': first.planSha256, manifest: preview('另一篇') };
+  await assert.rejects(prepare(root, { ...options, 'reuse-body': true }));
+  await assert.rejects(prepare(root, { ...add, 'restore-cover': first.planSha256 }));
+  const next = await prepare(root, options);
+  assert.deepEqual(next.uploads.map(a => a.route), ['reuse', 'material/add_material?type=image', 'reuse']);
+  state.onRequest = route => { if (route === 'draft/add') state.target = id(); };
+  const result = await exec(next);
+  assert.deepEqual(state.writes, ['material/add_material', 'draft/add']);
+  assert.notEqual(result.target, original);
+  assert.equal(receipt(first), originalReceipt);
+});
+
+test('transcoded GIFs need explicit comparison, with a frame check on upload, read-back and reuse', async t => {
+  const { root, state, add, exec, receipt } = fixture(t, 'article', true);
+  // Comment extension changes the bytes, never the animation.
+  const converted = Buffer.concat([gif.subarray(0, -1), Buffer.from([0x21,0xfe,1,65,0,0x3b])]);
+  const reply = bytes => () => new Response(bytes, { headers: { 'content-type': 'image/gif' } });
+  state.cdnResponse = reply(converted);
+  const strict = await prepare(root, add);
+  await assert.rejects(exec(strict), /GIF/);
+  assert.deepEqual(state.writes, ['material/add_material']);
+  state.writes.length = 0;
+  const opts = { ...add, 'allow-gif-transcode': true, 'recover-gif': strict.planSha256 };
+  const recovered = await prepare(root, opts);
+  assert.equal(recovered.allowGifTranscode, true);
+  await exec(recovered);
+  assert.deepEqual(state.writes, ['material/add_material', 'draft/add']);
+  const report = JSON.parse(receipt(recovered));
+  assert.equal(report.comparisons.length, 1);
+  assert.ok(report.comparisons.some(row => row.method === 'ffmpeg-rgba-framewise/v1'));
+  state.writes.length = 0;
+  const fresh = await prepare(root, { ...add, 'reuse-from': recovered.planSha256,
+    'reuse-body': true, 'allow-gif-transcode': true });
+  assert.deepEqual(fresh.uploads.map(a => a.route), ['reuse','reuse']);
+  state.onRequest = route => { if (route === 'draft/add') state.target = id(); };
+  await exec(fresh);
+  assert.deepEqual(state.writes, ['draft/add']);
+  const changed = Buffer.from(gif);
+  changed[changed.lastIndexOf(Buffer.from('21f90400', 'hex')) + 4] = 60;
+  state.cdnResponse = reply(changed);
+  await assert.rejects(check(root, { account, 'plan-sha256': fresh.planSha256 }), /GIF/);
+  await assert.rejects(prepare(root, { ...add, 'allow-gif-transcode': true, 'reuse-from': fresh.planSha256,
+    'reuse-body': true }), /GIF/);
+  assert.equal(receipt(recovered), JSON.stringify(report, null, 2) + '\n');
+});
+
+test('reuse and animation options reject incompatible inputs before the first request', async t => {
+  const { root, state, add } = fixture(t, 'article');
+  await assert.rejects(prepare(root, { ...add, 'reuse-body': true }));
+  await assert.rejects(prepare(root, { ...add, 'allow-gif-transcode': true }));
+  assert.deepEqual(state.calls, []);
+});
+
+test('a reused source draft cannot serve as evidence for a new draft', async t => {
+  const { root, state, add, exec, receipt } = fixture(t, 'photos');
+  const first = await prepare(root, add);
+  await exec(first);
+  const pending = await prepare(root, { ...add, 'reuse-from': first.planSha256 });
+  state.writes.length = 0;
+  await assert.rejects(exec(pending), /来源草稿/);
+  assert.equal(JSON.parse(receipt(pending)).operations.at(-1).status, 'uncertain');
+  await assert.rejects(check(root, { account, 'plan-sha256': pending.planSha256, target: state.target }), /来源草稿/);
+  await assert.rejects(exec(pending), /禁止重放/);
+  assert.deepEqual(state.writes, ['draft/add']);
+});
+
+test('cover recovery checks a retained scroll window before writing', async t => {
+  const { root, state, add, preview, exec, receipt } = fixture(t, 'article');
+  const manifest = preview('图解', '', { scrollImage: 'image.png' });
+  const first = await prepare(root, { ...add, manifest });
+  await exec(first);
+  state.writes.length = 0;
+  state.remote.thumb_media_id = '';
+  const opts = { ...add, manifest, action: 'update', target: state.target, 'restore-cover': first.planSha256 };
+  const pending = await prepare(root, opts);
+  state.remote.content = state.remote.content.replace('overflow-y:auto', 'overflow-y:hidden');
+  await assert.rejects(prepare(root, opts), /排版/);
+  await assert.rejects(exec(pending), /排版/);
+  assert.throws(() => receipt(pending), { code: 'ENOENT' });
+  assert.deepEqual(state.writes, []);
+});
+
+test('read-only draft checks survive key rotation but still bind the project and AppID', async t => {
+  const { root, state, add, exec, receipt, configure } = fixture(t, 'photos');
+  const first = await prepare(root, add);
+  await exec(first);
+  const saved = receipt(first);
+  const read = () => check(root, { account, 'plan-sha256': first.planSha256 });
+  state.writes.length = 0;
+  configure();
+  assert.equal((await read()).state, 'matched');
+  appendFileSync(join(root, '.write/.env'), '\nDOUBAO_TTS_API_KEY=' + id());
+  assert.equal((await read()).state, 'matched');
+  const calls = state.calls.length;
+  configure('wx' + randomUUID().replaceAll('-', '').slice(0, 16));
+  await assert.rejects(read(), /账号/);
+  assert.equal(state.calls.length, calls);
+  assert.equal(receipt(first), saved);
+  assert.deepEqual(state.writes, []);
+});
+
+test('a failed response or truncated download is distinct from an image mismatch', async t => {
+  const { root, state, add, exec, receipt } = fixture(t, 'article', true);
+  const first = await prepare(root, add);
+  await exec(first);
+  const before = receipt(first);
+  state.writes.length = 0;
+  const read = () => check(root, { account, 'plan-sha256': first.planSha256 });
+  for (const bad of [
+    () => new Response('unavailable', { status: 503 }),
+    () => new Response(gif.subarray(0, -1), { headers: { 'content-length': String(gif.length), 'content-type': 'image/gif' } }),
+    () => new Response(null, { status: 200 })
+  ]) {
+    state.cdnResponse = bad;
+    await assert.rejects(read(), /CDN.*只读/);
+  }
+  state.cdnResponse = () => new Response(png(), { headers: { 'content-type': 'image/png' } });
+  await assert.rejects(read(), /GIF/);
+  assert.equal(receipt(first), before);
+  assert.deepEqual(state.writes, []);
 });

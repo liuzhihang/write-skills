@@ -98,12 +98,16 @@ function jpegSize(data, metadata) {
   throw new Error();
 }
 
-export function readImage(root, source, name, { cover = false, accepted = false, warnings = [], index = 1 } = {}) {
+export function imageSource(source, name) {
   if (typeof name !== 'string' || !/\.(png|jpe?g|gif)$/i.test(name) ||
       path.posix.isAbsolute(name) || /[\\:?#\x00-\x1f]/.test(name)) {
     throw new Error('图片须为相对路径的 PNG、JPEG 或多帧 GIF。');
   }
-  const relative = path.posix.join(path.posix.dirname(source), name);
+  return path.posix.join(path.posix.dirname(source), name);
+}
+
+export function readImage(root, source, name, { cover = false, accepted = false, warnings = [], index = 1 } = {}) {
+  const relative = imageSource(source, name);
   const file = contentPath(root, safeText(relative), accepted);
   const bytes = readLimited(file, 10 * MiB - 1);
   const ext = path.posix.extname(name).toLowerCase().slice(1).replace(/^jpg$/, 'jpeg');

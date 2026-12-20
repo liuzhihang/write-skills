@@ -3,8 +3,16 @@ export function escape(text) {
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
-export function picture(src, alt, theme) {
-  return `<img src="${src}" alt="${escape(alt)}" style="${theme?.styles?.image ?? 'display:block;width:100%;height:auto;margin:18px auto;border-radius:5px'}">`;
+export function picture(src, alt, theme, layout) {
+  const label = escape(alt);
+  const style = theme?.styles?.image ?? 'display:block;width:100%;height:auto;margin:18px auto;border-radius:5px';
+  if (layout === 'scroll-image') {
+    return `<span role="region" aria-label="${label}" data-write-layout="scroll-image" style="display:block;max-height:340px;overflow-y:auto;overflow-x:hidden"><img src="${src}" alt="${label}" style="display:block;width:100%;height:auto"></span>`;
+  }
+  if (layout === 'frame-image') {
+    return `<img src="${src}" alt="${label}" data-write-layout="frame-image" style="${style};box-sizing:border-box;border:1px solid #e8e8e8;border-radius:8px">`;
+  }
+  return `<img src="${src}" alt="${label}" style="${style}">`;
 }
 
 const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(s => s.trim());
@@ -43,7 +51,7 @@ export function article(body, theme, image, accepted, warnings) {
     if (/!\[|<[/!]?[a-z][^>]*>|``|\[\^[^\]]+\]/i.test(text)) issue('请核对未支持的标记、图片或原始 HTML。');
     return escape(text);
   }
-  function inline(text) {
+  function inline(text, imageLine = false) {
     let html = '', cursor = 0;
     for (const m of text.matchAll(tokens)) {
       html += plain(text.slice(cursor, m.index));
@@ -52,7 +60,7 @@ export function article(body, theme, image, accepted, warnings) {
       if (code) html += `<code${attr('inlineCode', `padding:2px 4px;font-size:0.92em;background:${surface}`)}>${escape(code)}</code>`;
       else if (bang) {
         if (!label.trim()) issue('请为正文图片填写替代文字。');
-        html += image(target.trim(), label);
+        html += image(target.trim(), label, imageLine && text.trim() === m[0]);
       } else if (target) {
         if (!/^https?:\/\/[^\s<>]+$/i.test(target) || !URL.canParse(target) || new URL(target).username) {
           issue('正文链接请使用公开的 HTTP 或 HTTPS 地址。');
@@ -130,7 +138,7 @@ export function article(body, theme, image, accepted, warnings) {
     } else {
       const figure = styles && /^!\[([^\[\]]+)\]\(([^()]+)\)$/.exec(line.trim());
       if (figure) {
-        out.push(`<figure${attr('figure')}>${inline(line.trim())}<figcaption${attr('figcaption')}>${escape(figure[1])}</figcaption></figure>`);
+        out.push(`<figure${attr('figure')}>${inline(line.trim(), true)}<figcaption${attr('figcaption')}>${escape(figure[1])}</figcaption></figure>`);
         continue;
       }
       const paragraph = [line];
@@ -139,7 +147,7 @@ export function article(body, theme, image, accepted, warnings) {
       const latin = (visible.match(/[a-z]/gi) ?? []).length;
       const cjk = (visible.match(/[\u3400-\u9fff]/g) ?? []).length;
       const key = latin >= 12 && latin >= (latin + cjk) * 0.35 ? 'paragraphMixedLatin' : 'paragraph';
-      out.push(`<p${attr(key, 'margin:0 0 1.2em')}>${paragraph.map(inline).join('<br>')}</p>`);
+      out.push(`<p${attr(key, 'margin:0 0 1.2em')}>${paragraph.map(text => inline(text, true)).join('<br>')}</p>`);
       checkBlockLength(before);
     }
   }

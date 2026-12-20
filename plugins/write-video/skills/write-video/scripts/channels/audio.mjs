@@ -11,7 +11,7 @@ function tool(name, args, input) {
 export const maxSeconds = 40;
 
 export function preflight() {
-  for (const name of ['ffmpeg', 'ffprobe']) tool(name, ['-version']);
+  for (const name of ['ffmpeg', 'ffprobe']) tool(name, ['-version'], Buffer.alloc(1));
 }
 
 // Only a pipe and an explicit demuxer. A playlist cannot request a file or URL.

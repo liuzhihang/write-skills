@@ -9,7 +9,7 @@ import { normalizeArticleDigest } from '../lib/article-digest.mjs';
 import { parseSettings } from '../lib/settings.mjs';
 import { resolveStyle, resolveTheme } from '../lib/styles.mjs';
 import { photoSet } from '../photos/photos.mjs';
-import { readImage, readCopy, readLimited, MiB, validAuthor } from './inputs.mjs';
+import { imageSource, readImage, readCopy, readLimited, MiB, validAuthor } from './inputs.mjs';
 import { article, escape, page, picture } from './render.mjs';
 import { validateTheme } from './theme.mjs';
 
@@ -38,8 +38,14 @@ function previewTheme(root, selector, themeFile) {
   return { bytes, theme: parseTheme(bytes), descriptor: { id: style.id, source: style.source } };
 }
 
-function compose(root, { kind, source, summary = '', author = '', cover = '', accepted = false }, selected, schemaVersion) {
+function compose(root, { kind, source, summary = '', author = '', cover = '', accepted = false, scrollImage, frameImages = false }, selected, schemaVersion) {
   if (!['article', 'photos'].includes(kind) || typeof accepted !== 'boolean') throw new Error('请指定 article 或 photos。');
+  const special = scrollImage !== undefined || frameImages;
+  if (typeof frameImages !== 'boolean' || (special && kind !== 'article') || (schemaVersion === 3) !== Boolean(special)) {
+    throw new Error('长图窗口与图片边框仅用于显式指定的文章预览。');
+  }
+  if (scrollImage !== undefined && typeof scrollImage !== 'string') throw new Error('长图参数须为正文图片路径。');
+  const scrollSource = scrollImage === undefined ? null : imageSource(source, decodeURIComponent(scrollImage));
   if (kind === 'photos' && (summary || cover)) throw new Error('贴图使用配文和第一张图片，请去掉文章摘要与独立封面。');
   if (kind === 'photos' && accepted && author) throw new Error('贴图不单列署名，请将署名写在配文中。');
   if (!validAuthor(author)) throw new Error('署名须为 32 字内的单行纯文本，不能有首尾空白。');
@@ -99,10 +105,24 @@ function compose(root, { kind, source, summary = '', author = '', cover = '', ac
       return register(image, isCover);
     }
     if (cover) result.cover = localImage(cover, true);
-    result.html = article(copy.body, theme, (name, alt) => {
+    const styled = new Set();
+    let framed = 0;
+    result.html = article(copy.body, theme, (name, alt, imageLine) => {
       const item = localImage(name, false);
-      return item ? picture(item.src, alt, theme) : `<span style="color:#a44020">[缺图 · ${escape(alt)}]</span>`;
+      const scroll = scrollSource !== null && item?.source === scrollSource;
+      if (scroll || frameImages) {
+        if (!imageLine || !item || item.type === 'image/gif') {
+          throw new Error('长图窗口和图片边框需要独立成行的本地 PNG 或 JPEG。');
+        }
+        if (styled.has(item.source)) throw new Error('特殊排版图片须在正文中唯一出现。');
+        styled.add(item.source);
+        item.layout = scroll ? 'scroll-image' : 'frame-image';
+        if (!scroll) framed++;
+      }
+      return item ? picture(item.src, alt, theme, item.layout) : `<span style="color:#a44020">[缺图 · ${escape(alt)}]</span>`;
     }, accepted, warnings);
+    if (scrollSource !== null && !styled.has(scrollSource)) throw new Error('长图窗口须匹配一张正文图片。');
+    if (frameImages && framed === 0) throw new Error('图片边框至少需要一张窗口以外的正文图片。');
     const projected = result.html.replace(/<img src="media\/[^"]+"/g, '<img src="' + 'x'.repeat(224) + '"');
     const bytes = Buffer.byteLength(projected);
     const over = projected.length >= 20000 || bytes >= MiB;
@@ -116,6 +136,7 @@ function compose(root, { kind, source, summary = '', author = '', cover = '', ac
   const manifest = {
     schemaVersion, projectSha256: sha256(root), kind, source, title: result.title,
     summary, author, cover, theme: descriptor,
+    ...(scrollImage !== undefined && { scrollImage }), ...(frameImages && { frameImages }),
     assets: result.assets, coverAsset: result.cover,
     files: Object.fromEntries([...files].map(([name, bytes]) => [name, sha256(bytes)]))
   };
@@ -169,8 +190,9 @@ function cacheBase(root, base, manual, warnings) {
 }
 
 function temporary(root, { manifest, files, preview, warnings, result, delivery }) {
-  let base = cache + manifest.kind + '-' + sha256(manifest.source) + '-' +
-    sha256(json([manifest.theme, manifest.files['theme.json']]));
+  const variant = [manifest.theme, manifest.files['theme.json']];
+  if (manifest.schemaVersion === 3) variant.push(manifest.scrollImage, manifest.frameImages);
+  let base = cache + manifest.kind + '-' + sha256(manifest.source) + '-' + sha256(json(variant));
   let manualCopy;
   const manual = delivery.recommendedDelivery === 'manual-copy';
   if (manual) base += '-' + sha256(json(manifest.files));
@@ -198,7 +220,8 @@ export function createPreview(dir, options) {
     throw new Error('所选主题与试排散列不一致，请重新预览。');
   }
   const explicit = !legacy && (selector !== undefined || options.themeFile !== undefined);
-  const built = compose(root, options, selected, explicit ? 2 : 1);
+  const special = options.scrollImage !== undefined || options.frameImages;
+  const built = compose(root, options, selected, special ? 3 : explicit ? 2 : 1);
   if (!built.delivery.apiDraftEligible) return temporary(root, built);
   const bytes = Buffer.from(json(built.manifest));
   const prefix = archive + sha256(bytes) + '/';
@@ -230,7 +253,7 @@ export function verifyPreview(dir, manifestRel) {
   if (manifestRel !== prefix + 'manifest.json') throw new Error(invalid);
   let manifest;
   try { manifest = JSON.parse(bytes); } catch { throw new Error(invalid); }
-  if (![1, 2].includes(manifest?.schemaVersion) || manifest.projectSha256 !== sha256(root)) throw new Error(invalid);
+  if (![1, 2, 3].includes(manifest?.schemaVersion) || manifest.projectSha256 !== sha256(root)) throw new Error(invalid);
   const { id, source } = manifest.theme ?? {};
   if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{0,63}(?:@\d{1,5}\.\d{1,5}\.\d{1,5})?$/.test(id) ||
       !['builtin', 'user', 'project', 'trial'].includes(source)) throw new Error(invalid);
@@ -238,9 +261,10 @@ export function verifyPreview(dir, manifestRel) {
   if (sha256(snapshot) !== manifest.files?.['theme.json']) throw new Error(invalid);
   // Named themes bind the original resource in its recorded scope. A one-off
   // trial is fully captured in the snapshot and can be removed after selection.
-  if (source === 'trial' && manifest.schemaVersion !== 2) throw new Error(invalid);
+  const theme = parseTheme(snapshot);
+  if (source === 'trial' && (manifest.schemaVersion === 1 || theme.id !== id)) throw new Error(invalid);
   if (source !== 'trial' && !previewTheme(root, source + ':' + id).bytes.equals(snapshot)) throw new Error(invalid);
-  const selected = { bytes: snapshot, theme: parseTheme(snapshot), descriptor: { id, source } };
+  const selected = { bytes: snapshot, theme, descriptor: { id, source } };
   const built = compose(root, { ...manifest, accepted: true }, selected, manifest.schemaVersion);
   if (!built.delivery.apiDraftEligible || !bytes.equals(Buffer.from(json(built.manifest)))) throw new Error(invalid);
   for (const [name, data] of built.files) {
@@ -259,11 +283,15 @@ if (isMain(import.meta.url)) {
     const string = { type: 'string' };
     const { values, positionals, tokens } = parseArgs({ allowPositionals: true, tokens: true, options: {
       'project-root': string, theme: { ...string, multiple: true }, 'theme-file': { ...string, multiple: true }, 'theme-sha256': string, source: string, cover: string, summary: string, author: string,
-      accepted: { type: 'boolean' }, manifest: string
+      accepted: { type: 'boolean' }, manifest: string, 'scroll-image': string, 'frame-images': { type: 'boolean' }
     } });
     const root = values['project-root'];
     const [kind] = positionals;
     if (positionals.length !== 1) throw new Error('请指定 article、photos 或 verify。');
+    for (const option of ['scroll-image', 'frame-images']) {
+      const count = tokens.filter(t => t.kind === 'option' && t.name === option).length;
+      if (count > 1 || (count && kind !== 'article')) throw new Error('特殊排版参数每项限用于文章一次。');
+    }
     if (kind === 'verify') {
       const checked = verifyPreview(root, values.manifest);
       console.log(json({ kind: checked.kind, manifestSha256: checked.manifestSha256, eligible: true, delivery: checked.delivery, warnings: checked.warnings }));
@@ -274,7 +302,7 @@ if (isMain(import.meta.url)) {
         throw new Error('多主题对照只用于试排，选定一套后再核对散列与生成合格预览。');
       }
       const render = choice => createPreview(root, { ...values, theme: undefined, kind,
-        themeSha256: values['theme-sha256'], ...choice });
+        scrollImage: values['scroll-image'], frameImages: values['frame-images'], themeSha256: values['theme-sha256'], ...choice });
       console.log(json(choices.length > 1 ? { previews: choices.map(render) } : render(choices[0])));
     }
   } catch (e) {

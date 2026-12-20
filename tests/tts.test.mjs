@@ -106,6 +106,22 @@ test('预算、次数、计划、文本任一不符均不允许外呼', async t 
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+test('系统临时目录不可用时在领取和付费试听前停止', async t => {
+  if (!audioAvailable(t)) return;
+  const { run, setup, root, fetch } = fixture(t);
+  const args = await setup();
+  const old = process.env.TMPDIR;
+  try {
+    process.env.TMPDIR = root + '/missing';
+    await assert.rejects(run('acquire', args), /临时目录/);
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.equal(fs.existsSync(root + '/.write/publishing'), false);
+  } finally {
+    if (old === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = old;
+  }
+});
+
 test('豆包密钥变化时旧付费计划在外呼前失效', async t => {
   const { run, setup, save, fetch } = fixture(t);
   const args = await setup();

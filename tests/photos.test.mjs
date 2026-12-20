@@ -106,7 +106,7 @@ test('仅本地解码静默超时可原样再试一次，坏图、帧数不符�
   let replies;
   const tool = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
     assert.equal(command, 'ffmpeg');
-    calls.push(options.input);
+    calls.push(fs.readFileSync(options.stdio[0]));
     return replies.shift();
   });
   try {
@@ -380,7 +380,7 @@ test('仅含图片的旧图序只读核对解码原图，不绑定配文或降�
   const before = fs.readdirSync(file('')).map(name => [name, fs.readFileSync(file(name))]);
   const tool = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
     assert.equal(command, 'ffmpeg');
-    assert.deepEqual(options.input, png);
+    assert.deepEqual(fs.readFileSync(options.stdio[0]), png);
     return { status: 0, stderr: '', stdout: '#dimensions 0: 4x3\n0, frame\n' };
   });
   try {

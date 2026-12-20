@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import inspector from 'node:inspector';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -17,11 +18,34 @@ const invalid = '请检查项目 .write/.env 的键名、格式或重复项。';
 const unsafe = '私有文件检查失败，请检查路径、所有者、链接及权限。';
 const gitHint = '无法确认 Git 保护，请检查 Git、工作树归属、已跟踪文件和忽略规则。';
 
-function guarded(fn) {
+function guarded(fn, hint = unsafe) {
   try { return fn(); }
   catch (e) {
     if (e instanceof ServiceError) throw e;
-    throw new ServiceError(unsafe);
+    throw new ServiceError(hint);
+  }
+}
+
+// Large synchronous stdin/stdout pipes can stall midway through decoding.
+// Unlink before writing, then write at offset zero so the child reads from the start.
+function withMediaInput({ input, ...options }, run) {
+  const hint = '请检查系统临时目录的写入权限与可用空间。';
+  let fd;
+  try {
+    guarded(() => {
+      const file = path.join(tmpdir(), 'write-' + randomUUID());
+      fd = fs.openSync(file, 'wx+', 0o600);
+      fs.unlinkSync(file);
+      check(fs.fstatSync(fd).nlink === 0, hint);
+      for (let offset = 0; offset < input.length;) {
+        const n = fs.writeSync(fd, input, offset, input.length - offset, offset);
+        check(n > 0, hint);
+        offset += n;
+      }
+    }, hint);
+    return run({ ...options, stdio: [fd, 'pipe', 'pipe'] });
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 
@@ -34,24 +58,28 @@ export function runTool(command, args, options = {}) {
   const hint = '未找到可执行的 ' + (command === 'git' ? 'Git' : command) +
     '。请检查 PATH，脚本只查找 ' + allowed.join('、') + '。';
   check(dirs.length, hint);
-  const result = spawnSync(command, args, {
-    timeout: 15000, maxBuffer: 1024 * 1024, ...options, shell: false,
+  const run = opts => spawnSync(command, args, {
+    timeout: 15000, maxBuffer: 1024 * 1024, ...opts, shell: false,
     env: { PATH: dirs.join(path.delimiter), LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0', GIT_DISCOVERY_ACROSS_FILESYSTEM: '1' }
   });
+  const result = command !== 'git' && Buffer.isBuffer(options.input)
+    ? withMediaInput(options, run) : run(options);
   check(!['ENOENT', 'EACCES'].includes(result.error?.code), hint);
   return result;
 }
 
 export function assertGitPrivate(file) {
   try {
-    check(path.isAbsolute(file), gitHint);
-    let cwd = path.dirname(file);
+    const files = Array.isArray(file) ? file : [file];
+    check(files.length > 0 && files.every(f => path.isAbsolute(f) && path.normalize(f) === f &&
+      path.dirname(f) === path.dirname(files[0])), gitHint);
+    let cwd = path.dirname(files[0]);
     while (!fs.lstatSync(cwd, { throwIfNoEntry: false })) cwd = path.dirname(cwd);
     check(fs.realpathSync.native(cwd) === cwd, gitHint);
-    const git = (...args) => runTool('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
-      ...args], { cwd, encoding: 'utf8' });
-    const tree = git('rev-parse', '--is-inside-work-tree');
+    const git = (args, input) => runTool('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
+      ...args], { cwd, encoding: 'utf8', input });
+    const tree = git(['rev-parse', '--is-inside-work-tree']);
     if (tree.status === 128 && tree.stderr.startsWith('fatal: not a git repository (or any of the parent directories)')) {
       // A broken .git marker must not turn a worktree into an unprotected directory.
       for (let dir = cwd; ; dir = path.dirname(dir)) {
@@ -60,10 +88,13 @@ export function assertGitPrivate(file) {
       }
     }
     check(tree.status === 0 && tree.stdout.trim() === 'true', gitHint);
-    const relative = path.relative(cwd, file);
-    const tracked = git('--literal-pathspecs', 'ls-files', '--cached', '-z', '--', relative);
+    const relative = files.map(f => path.relative(cwd, f));
+    const tracked = git(['--literal-pathspecs', 'ls-files', '--cached', '-z', '--', ...relative]);
     check(tracked.status === 0 && !tracked.stdout, gitHint);
-    check(git('check-ignore', '-q', '--', relative).status === 0, gitHint);
+    // check-ignore succeeds when even one path is ignored. Require every path.
+    const input = relative.join('\0') + '\0';
+    const ignored = git(['check-ignore', '-z', '--stdin'], input);
+    check(ignored.status === 0 && ignored.stdout === input, gitHint);
   } catch (e) {
     if (e instanceof ServiceError) throw e;
     throw new ServiceError(gitHint);
@@ -192,7 +223,7 @@ async function post(url, data, headers = {}) {
 }
 
 const wechatApi = 'https://api.weixin.qq.com/cgi-bin/';
-const media = ['material/add_material?type=image', 'media/uploadimg'];
+const media = ['material/add_material?type=image', 'material/add_material?type=video', 'media/uploadimg'];
 const routes = ['draft/add', 'draft/get', 'draft/update', 'freepublish/batchget', ...media];
 async function wechatResponse(endpoint, data, forbidden) {
   const url = endpoint.startsWith('datacube/') ? 'https://api.weixin.qq.com/' + endpoint : wechatApi + endpoint;
@@ -221,6 +252,18 @@ export async function openWechat(root, expected) {
       check(typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date), '请指定单日日期。');
       currentService(summary.root, 'wechat', expected);
       return wechatResponse('datacube/getarticletotaldetail?' + auth, { begin_date: date, end_date: date }, token);
+    },
+    async getVideo(mediaId) {
+      check(typeof mediaId === 'string' && /^[A-Za-z0-9_-]{16,256}$/.test(mediaId), '请核对永久视频标识。');
+      currentService(summary.root, 'wechat', expected);
+      // A download address can include a signature. Validate it here and discard it.
+      const { title, description, down_url } = await wechatResponse('material/get_material?' + auth, { media_id: mediaId }, token);
+      const invalid = '无法核对永久视频，请检查素材回执。';
+      check(typeof title === 'string' && typeof description === 'string' && typeof down_url === 'string'
+        && /^https?:\/\/[^\s\\]+$/i.test(down_url) && URL.canParse(down_url), invalid);
+      const address = new URL(down_url);
+      check(!address.username && !address.password, invalid);
+      return { title, description };
     },
     async getImage(mediaId) {
       check(typeof mediaId === 'string' && /^[A-Za-z0-9_-]{16,256}$/.test(mediaId), '请核对永久图片标识。');

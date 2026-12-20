@@ -63,9 +63,11 @@
 
 > write-publish，把这篇稿子用简约、技术博客、手绘笔记和深度阅读各排一版。只看手机宽度的本地页面，不上传。
 
+> 请把正文里那张长截图放进滚动窗口，另外两张图片加细边框。先看预览。
+
 普通试排无需密钥。对比结果后说“第二套的标题改蓝，正文 16px，先看看”。说“这篇用第二套”只影响本篇。“另存为项目主题 sky”才保存到 `.write/styles/sky.json`，“以后默认用 sky”才更新 `.write/config.json` 中的 `style.articleTheme`。已有同名文件先比对。可以[分享整套主题](../plugins/write-skills/skills/write/references/styles.md)，导入后自行启用。选择主题不改变写法或画风。
 
-- [公众号](../plugins/write-skills/skills/write-publish/references/wechat.md)可以只看图组顺序和配文。文章选定版准备草稿时保存实际主题快照，普通 HTML 不能直接提交。新建或更新需要明确账号和目标，完成后回读，到草稿箱为止。
+- [公众号](../plugins/write-skills/skills/write-publish/references/wechat.md)可以只看图组顺序和配文。文章选定版准备草稿时保存实际主题快照，普通 HTML 不能直接提交。新建或更新需要明确账号和目标，完成后回读，到草稿箱为止。要[复用图片](../plugins/write-skills/skills/write/references/publish/article-draft-update.md)，指定上次已核验的草稿和要复用的图片。单独[上传永久视频素材](../plugins/write-skills/skills/write/references/publish/video-material.md)只写素材库。
 - [站点和语雀](../plugins/write-skills/skills/write-publish/references/sites.md)可以只准备一篇的候选副本、素材和差异。实际构建、部署和线上核验沿用获准的项目工具。
 - [小红书、抖音和视频号](../plugins/write-skills/skills/write-publish/references/social.md)可以只准备发布单。只改配文就给文字。填入后台、上传、存草稿、排期和正式发布按各自权限执行。没有执行工具时交付发布单，不能据此登记已发。
 
@@ -75,18 +77,20 @@
 
 > write-video，用这段已经录好的音轨和三张图做一个字幕样片。先给时间表，不上传。
 
-只做口播、分镜、试听时用核心就够。`write-video` 能核对选音记录、接续正式配音、合并已有录音、输出 SRT、渲染 MP4 或无声 GIF。正式配音另核授权，沿用已有录音或项目服务。优先复用现有制作工程。需要自定义动画时才在 `video/remotion/` 准备可编辑工程，是否安装依赖另行决定。卸载后保留工程和素材。
+只做口播、分镜、试听时用核心就够。`write-video` 能核对选音记录、接续正式配音、合并已有录音、输出 SRT、渲染 MP4 或无声 GIF。试试“用已确认的豆包音色，先估算录制这篇口播的次数和预算，不发请求”。逐段录制要求已确认的纯口播原稿、获选的声音和本次付费授权。仅调整字幕或镜头时沿用已确认音轨。优先复用现有制作工程。需要自定义动画时才在 `video/remotion/` 准备可编辑工程，是否安装依赖另行决定。卸载后保留工程和素材。
 
 ## 需要哪些工具
 
 - **拟大纲、写作、口播和分镜**只需要能加载 Skill 的助手。画图需要助手有绘图工具。
-- **[本地微信预览](../plugins/write-skills/skills/write/references/preview/render-rules.md)**用 Node.js 22+，查看效果用浏览器。贴图打包另需 ffmpeg。生成可用于草稿的预览清单还需 Git。
+- **[本地微信预览](../plugins/write-skills/skills/write/references/preview/render-rules.md)**用 Node.js 22+，查看效果用浏览器。贴图打包另需 ffmpeg。生成可用于草稿的预览清单还需 Git。逐帧核对微信转码的正文 GIF 还需 ffmpeg 和 ffprobe。
 - **风格 ZIP 导入导出**需要 Python 3.10+。直接写规则或画风文件不需要它。
 - **[导入音频、试听和选音](../plugins/write-skills/skills/write/references/channels/audition.md)**用 Node.js 22+ 和 Git。导入或生成试听还需 ffmpeg 和 ffprobe，调用豆包需账号、网络和本次付费授权。普通试听可以只听一个声音，由本人离线选定并确认使用权。想把选音交给 `write-video` 正式配音，付费前就要按同一段口播准备 2–4 个候选，每个约 20–30 秒，用手机外放和耳机分别评分。单人试听记录不能直接用于生产。
 - **视频扩展**的本地制作需要 Node.js 22+、ffmpeg 和 ffprobe。可编辑工程的依赖由项目自行管理。
-- **[查发表记录](../plugins/write-skills/skills/write/references/publish/publications.md)和[操作草稿](../plugins/write-skills/skills/write/references/publish/article-draft-update.md)**用 Node.js 22+、Git、网络和公众号账号。只在授权范围内上传素材、新建或更新草稿并回读，不正式发表或群发。
+- **[查发表记录](../plugins/write-skills/skills/write/references/publish/publications.md)和[操作草稿](../plugins/write-skills/skills/write/references/publish/article-draft-update.md)**用 Node.js 22+、Git、网络和公众号账号。只在授权范围内上传素材、新建或更新草稿并回读，不正式发表或群发。单独上传永久视频素材还需支持 `fd` 输入的 ffmpeg 检查视频帧，复核已上传素材的标题与简介无需 ffmpeg。
 
 豆包和公众号共用[项目里的一个文件](../plugins/write-skills/skills/write/references/services.md)。两项服务的自动化验证使用模拟响应。
+
+用 ffmpeg 或 ffprobe 解码内存中的素材时，需要系统临时目录可写且有足够空间。脚本先移除临时文件名，再写入并交给解码器读取，处理完就释放空间。
 
 **找不到工具时**，检查 `PATH`。脚本只从 `/usr/bin`、`/bin`、`/opt/homebrew/bin`、`/usr/local/bin` 内查找 Git、ffmpeg 和 ffprobe。依赖这些命令或私有文件检查的步骤目前面向 macOS 和 Linux。Windows 用户可以先写作、拟大纲和做普通 HTML 试排。
 

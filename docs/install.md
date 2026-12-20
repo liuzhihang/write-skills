@@ -37,9 +37,10 @@ codex plugin add write-skills@writing-workshop
 
 ### Antigravity 和通用插件
 
-使用 `write-skills-<版本>-plugin.zip`。插件根是包含 `plugin.json` 的 `write-skills/`，六个入口在 `skills/` 下。Antigravity 在解压后能看到 `write-skills/` 的目录执行以下命令。
+使用 `write-skills-<版本>-plugin.zip`。插件根是包含 `plugin.json` 的 `write-skills/`，六个入口在 `skills/` 下。随包说明在外层，请先解压。在能看到 `write-skills/` 的目录执行以下命令，校验和安装均指向插件根。
 
 ```sh
+agy plugin validate "$PWD/write-skills" --strict
 agy plugin install "$PWD/write-skills"
 agy plugin list --json
 ```
@@ -110,6 +111,6 @@ node "$S/scripts/preferences.mjs" inspect --project-root "$P"
 ## 换机
 
 1. 带上作品、草稿和引用的素材。项目 `.write/` 与全局 `~/.config/write-skills/` 中按需迁移 `profile.md`、`config.json` 和引用的 `styles/`。只在自己的设备之间复制私人资料。
-2. **单独私密备份 `.write/publishing/` 中的原件和记录。** `auditions/` 每批请整目录保留，里面有原始音频、试听副本、选音记录和请求依据。另存口播原稿、试听规格与最初的 `lockHash`。`plans/` 与 `receipts/` 成对保留，特别是结果尚未确认的请求。不要提交这些资料或发给助手。
+2. **单独私密备份 `.write/publishing/` 中的原件和记录。** `auditions/` 每批请整目录保留，里面有原始音频、试听副本、选音记录和请求依据。另存口播原稿、试听规格与最初的 `lockHash`。已录制完整口播时，连同生产规格、`video-approvals/`、`production/` 和 `production-audio/` 一起备份。若指定了输出目录，也要保留那个目录。`plans/` 与 `receipts/` 成对保留，特别是结果尚未确认的请求。不要提交这些资料或发给助手。
 3. 在新项目先[保护私有目录](../plugins/write-skills/skills/write/references/services.md)，再按原相对路径恢复。用 [verify 复验已选音色](../plugins/write-skills/skills/write/references/channels/audition.md)，比对 `lockHash`。核实文件齐全后再处理旧设备。`.tmp/write-skills/` 与 `.write/publishing/previews/` 可以重新生成，未决操作的快照留到查清为止。
-4. `.write/.env` 和旧账号文件不随项目复制。需要时在新机重新配置。旧计划和回执只供查证，不能用于再次扣费或上传。迁移后先到对应平台核实未决操作，切勿重发。
+4. `.write/.env` 和旧账号文件不随项目复制。需要时在新机重新配置。旧计划和回执只供查证，不能用于再次扣费或上传。生产批准和私有混音清单绑定原项目。换机前保存已确认的可用音轨，换机后按已有音轨核实来源和使用权。迁移后先到对应平台核实未决操作，切勿重发。

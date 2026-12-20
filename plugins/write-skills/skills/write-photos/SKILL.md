@@ -2,7 +2,7 @@
 name: write-photos
 description: 把材料做成多页图文贴图，拟大纲、逐页文案、封面标题、配文与替代文字，检查图序、现有成图和素材清单。也处理只改图组社媒配文。单张插画用 write-visuals，平台发布单用 write-publish。
 metadata:
-  version: "0.5.0"
+  version: "0.6.0"
 ---
 
 # 做一组贴图

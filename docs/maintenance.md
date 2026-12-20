@@ -48,4 +48,4 @@ node "$S/scripts/preview/preview.mjs" photos --project-root "$P" --source drafts
 
 ## 资料和权限
 
-只在用户明确使用服务时发送必要内容。本地检查仅由随包脚本读取当前项目的 `.write/.env`，不向模型提供文件内容。豆包收到确认的试读文本、音色和参数，微信公众号收到授权查询或指定草稿需要的资料和素材。服务使用各自的第三方条款。详见[账号说明](../plugins/write-skills/skills/write/references/services.md)。普通预览不加载远端素材，助手宿主自己的内容处理和联网权限由用户在宿主内管理。
+只在用户明确使用服务时发送必要内容。本地检查仅由随包脚本读取当前项目的 `.write/.env`，不向模型提供文件内容。豆包收到确认的试读或生产文本、音色和参数。微信公众号收到授权查询、草稿或素材库操作需要的资料和素材。服务使用各自的第三方条款。详见[账号说明](../plugins/write-skills/skills/write/references/services.md)。普通预览不加载远端素材，助手宿主自己的内容处理和联网权限由用户在宿主内管理。

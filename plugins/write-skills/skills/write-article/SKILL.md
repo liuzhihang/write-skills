@@ -2,7 +2,7 @@
 name: write-article
 description: 撰写、修改或审读中文长文，拟标题、摘要和非图组社媒文案。只改指定段落、保留作者判断或只要建议时也适用。图组配文交给 write-photos，排版预览和发布交给 write-publish。
 metadata:
-  version: "0.7.0"
+  version: "0.7.1"
 ---
 
 # 写文章

@@ -2,7 +2,7 @@
 name: write
 description: 讨论中文创作方向和大纲，协调从素材到文章、贴图、配图、定稿和发布的多步任务。也处理续作、口播分镜、豆包试听选音、保存规则、切换风格及管理写作套件。目标明确的单项任务可直接用对应的 write 专项。普通代码、项目说明和接口文档修改不自动进入写作流程。
 metadata:
-  version: "0.7.0"
+  version: "0.7.1"
 ---
 
 # 写作助手
@@ -11,12 +11,14 @@ metadata:
 
 ## 从哪一步开始
 
-选题、大纲、取舍与续作读[创作流程](references/workflow.md)。需要落盘时再看[项目布局](references/project-layout.md)。直接点名专项与从这里进入使用同一套规则。
+沿用用户给出的标题或方向，只在用户要求时重新选题。单项任务明确时直接进入对应专项，不必先做提案。直接点名专项与从这里进入使用同一套规则。
+
+创作流程只读当前需要的段落。讨论选题、取舍或载体未定的大纲时读[构思](references/workflow.md#构思)。制作、审阅或交给作者手改时读[制作与核对](references/workflow.md#制作与核对)。查单篇进度或接着做时读[续作](references/workflow.md#续作)。需要落盘时再看[项目布局](references/project-layout.md)。
 
 | 用户要什么 | 按需进入 |
 | --- | --- |
-| 长文、标题、摘要、审稿或一般文字改写 | [write-article](../write-article/SKILL.md) |
-| 一组贴图、分页面和配文、核对图序 | [write-photos](../write-photos/SKILL.md) |
+| 长文、拟标题、改标题、摘要、审稿或一般文字改写 | [write-article](../write-article/SKILL.md) |
+| 一组贴图、贴图大纲、逐页文案和配文、核对图序 | [write-photos](../write-photos/SKILL.md) |
 | 封面、插画、技术图解或一组图中的指定页面 | [write-visuals](../write-visuals/SKILL.md) |
 | 查作品目录或渠道进度、归档、按证据登记 | [write-archive](../write-archive/SKILL.md) |
 | 微信试排、主题对比、查发表或交草稿，准备站点副本和社媒发布单 | [write-publish](../write-publish/SKILL.md) |

@@ -1,9 +1,9 @@
 {
   "source": "write-skills/skills/write",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "files": {
     "LICENSE": "2e2e8b6d57adf8ad49859ff6f177ecbbb29a7a09d3584203d3f2302f87366bbf",
-    "SKILL.md": "3eb8dcf860206a5146eb416d8a3c9065e7085dbb111de3864ead26a02488cd66",
+    "SKILL.md": "256226f5c3d0199976b80f2d0cc12b3dd09eac95e3fd46d829d25d1239869b25",
     "assets/privacy-patterns.json": "d0a7d7cafa7c4d2dede5024aa9eb52243b5eaf7306b7e81eec9050a86353bac0",
     "assets/schemas/scene-spec.schema.json": "2bec26d1993f22c69155d085bb14304e85b05484d4cd349598c61df939bec076",
     "assets/styles/author-notes@1.0.0/articleTheme.json": "187587a68a655ab0aac808fa88dc6afd37ee1b6f6f839e7ed9c1d2d7912c689a",
@@ -72,23 +72,23 @@
   },
   "siblings": {
     "write-article": {
-      "SKILL.md": "55e93be8498e8f440aff6959640c2adfbae23572a5e41c15b01242715835e71f",
+      "SKILL.md": "565ea3d049a28e472eb107763fb81da455164df828562cefc76c4c318045e218",
       "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff"
     },
     "write-photos": {
-      "SKILL.md": "65a4075c4a3e3471dcf76018f01572be6d9d88ef83dabe8a0161c61f2ae65421",
+      "SKILL.md": "baa61b3f56a311279270185d665b084a15a109cfa0511d77028496cf91a25954",
       "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff"
     },
     "write-visuals": {
-      "SKILL.md": "662b3de29ae806b01a3e813e5bae86787361ef14044d01a6eee4f2d89b9391a4",
+      "SKILL.md": "b6ea51b6c185e66cf828e39546d40b95b2ea9c957a2f13025b491a6348ab3274",
       "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff"
     },
     "write-archive": {
-      "SKILL.md": "9df67593ae2e20082d28b29d1143c0f951acd9fdb226f99221a6dfc994b36a0b",
+      "SKILL.md": "7c2343508cb89973278028a559e8c0cc8fe21c1e3422a9efda3369544326048d",
       "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff"
     },
     "write-publish": {
-      "SKILL.md": "147a8711169cfb63ab8a5ed3b080db7204d988df19dd7acb5793e8f5cd900efb",
+      "SKILL.md": "42ad8038f2d0574a3d3893e455096ef760a6f8319a875e600fc7ecb45c868b87",
       "references/common.md": "be11b4619c642a114aed793737bfb18083e414f0c363a6b2d250fa8beb4caaff",
       "references/sites.md": "9bb76f9cf3273b10a78c35ded22bb770357eee94afd8d21f159e8d5d366ff8c3",
       "references/social.md": "7b0ef671ac1811b933bed75387a365e89f17309512d4e50d1b8e670fbafd900a",

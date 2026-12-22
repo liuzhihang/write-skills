@@ -2,7 +2,7 @@
 name: write-visuals
 description: 制作或局部修订静态封面、文章配图、插画、技术图解和已确定文案的贴图页面。适用于构图、制图说明与实际成图审阅。多页叙事用 write-photos，视频与短循环另交视频制作。
 metadata:
-  version: "0.7.0"
+  version: "0.7.1"
 ---
 
 # 画封面、配图和贴图

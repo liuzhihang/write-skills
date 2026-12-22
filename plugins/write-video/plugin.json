@@ -1,6 +1,6 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "write-video",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "用确认的音轨和图页编排字幕、动画和短循环，复验选音、按授权录制豆包口播、渲染预览并核对成片。"
 }
